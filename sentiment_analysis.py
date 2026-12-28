@@ -48,11 +48,13 @@ def main():
     songs = songs[~wrong_match].reset_index(drop=True)
 
     # Line-by-line mean: VADER's compound score saturates near +/-1 on whole songs.
-    scores = []
+    arcs = []
     for row in songs.itertuples():
         lines = lyric_lines(row.Lyrics) if isinstance(row.Lyrics, str) else [row.processed_lyrics]
-        scores.append(float(np.mean([vader.polarity_scores(l)["compound"] for l in lines or [""]])))
-    songs["score"] = scores
+        arcs.append([vader.polarity_scores(l)["compound"] for l in lines or [""]])
+    songs["score"] = [float(np.mean(a)) for a in arcs]
+    songs["arc"] = [[int(round(v * 100)) for v in a] for a in arcs]
+    songs["playlist"] = songs["Playlist_name"]
     songs["label"] = songs["score"].map(label)
 
     # What the original pipeline did: stop words (including "not" and "no") removed, then one score per song.
@@ -89,7 +91,7 @@ def main():
         "changed_by_stopword_removal": int((songs.label != songs.original_label).sum()),
         "baseline": float((y == y.mode()[0]).mean()), "model_rows": len(data),
         "decades": decades, "models": models,
-        "tracks": [[r.Song_title, r.artist_name, int(r.Release_year), round(r.score, 3)] for r in songs.itertuples()],
+        "tracks": [[r.Song_title, r.artist_name, int(r.Release_year), round(r.score, 3), r.arc, r.playlist] for r in songs.itertuples()],
     }
     (ROOT / "web").mkdir(exist_ok=True)
     (ROOT / "web" / "data.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

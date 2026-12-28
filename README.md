@@ -7,7 +7,7 @@ Do song lyrics from different decades read differently? Songs were collected fro
 ```bash
 pip install -r requirements.txt
 python sentiment_analysis.py        # rebuilds web/data.json from the CSVs
-python -m http.server -d web 8000   # results page
+python -m http.server -d web 8000   # web app: library, song pages, era comparison, lyric analyser
 ```
 
 ## Method
@@ -34,6 +34,6 @@ These are lexicon scores, not human judgements, and the sample is from playlists
 | `Data Processing-checkpoint.ipynb` | Merging and cleaning |
 | `Sentimental_labellingsh-checkpoint.ipynb` | Original labelling and models, kept for reference |
 | `sentiment_analysis.py` | Corrected analysis |
-| `web/` | Static results page |
+| `web/` | Static web app (landing page and workspace), no build step |
 
 Authors: Hamza Khan and Shahzeb Faisal.
