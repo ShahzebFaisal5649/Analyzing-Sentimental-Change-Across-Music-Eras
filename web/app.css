@@ -1,0 +1,6 @@
+:root{--bg:#f4f1ea;--panel:#fcfaf6;--ink:#171411;--muted:#5d564d;--line:#d9d2c5;--line-strong:#a89f8f;--accent:#a62e1a;--on-accent:#fff;--stage:#e6e0d3;--stage-ink:#171411;--pos:#1f6a4d;--neg:#b8321c;--neu:#8d877c;--display:"Newsreader",Georgia,serif;--sans:"Work Sans",system-ui,sans-serif;--radius:2px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 6px 0 14px}.sw:first-child{margin-left:0}
+.pos{background:var(--pos)}.neg{background:var(--neg)}.neu{background:var(--neu)}
+td.s-pos{color:var(--pos)}td.s-neg{color:var(--neg)}
+.big{font-family:var(--display);font-size:3.4rem;line-height:1;margin:0 0 8px;font-variant-numeric:tabular-nums}
+#fixes{padding-left:18px}#fixes li{margin-bottom:8px}

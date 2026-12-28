@@ -1,90 +1,39 @@
-Absolutely! Here's an improved README.md for your project:
-
----
-
 # Analyzing Sentimental Change Across Music Eras
 
-## Introduction
+Do song lyrics from different decades read differently? Songs were collected from Spotify playlists, lyrics from Genius, and scored with the VADER sentiment lexicon.
 
-This project delves into the intriguing realm of music sentiment analysis, exploring how the emotional landscape of songs has evolved across different eras. By employing natural language processing techniques and machine learning models, we aim to uncover patterns and trends in the sentiments expressed through song lyrics.
+## Run
 
-
-## Project Overview
-
-### Objective
-The primary objective of this project is to:
-- Analyze the sentiment expressed in song lyrics from various music eras.
-- Understand how sentiment in music has changed over time.
-
-### Methodology
-To achieve our objective, we follow these steps:
-1. Data Acquisition: We gather song data containing lyrics from different music eras.
-2. Data Preprocessing: We clean and preprocess the lyrics data for analysis.
-3. Sentiment Analysis: We employ various sentiment analysis techniques to extract sentiments from the lyrics.
-4. Feature Extraction: We extract features from the lyrics data using Bag of Words, TF-IDF, and Bigram methods.
-5. Model Building: We train machine learning models to classify sentiments based on the extracted features.
-6. Evaluation: We evaluate the performance of the models and analyze the results.
-
-## How to Run
-
-### Prerequisites
-- Python 3.x
-- Required libraries (specified in the `requirements.txt` file)
-
-### Installation
-1. Clone the repository to your local machine.
-2. Navigate to the project directory.
-
-### Setup
-1. Install the required libraries by running:
-   ```
-   pip install -r requirements.txt
-   ```
-2. Download NLTK resources by running:
-   ```
-   python -m nltk.downloader punkt wordnet stopwords vader_lexicon omw-1.4 averaged_perceptron_tagger
-   ```
-
-### Execution
-1. Place your processed data CSV file (`processed_data.csv`) in the project directory.
-2. Run the Python script `sentiment_analysis.py`.
-   ```
-   python sentiment_analysis.py
-   ```
-
-### Output
-- Classification reports, confusion matrices, and word clouds will be generated for sentiment visualization.
-
-## File Structure
-
-```
-project_folder/
-│
-├── README.md
-├── processed_data.csv
-├── sentiment_analysis.py
-│
-└─── screenshots/
-    ├── word_cloud_positive.png
-    ├── word_cloud_negative.png
-    ├── word_cloud_neutral.png
-    ├── confusion_matrix_bow.png
-    ├── confusion_matrix_tfidf.png
-    └── confusion_matrix_bigram.png
+```bash
+pip install -r requirements.txt
+python sentiment_analysis.py        # rebuilds web/data.json from the CSVs
+python -m http.server -d web 8000   # results page
 ```
 
-## Results and Visualization
+## Method
 
-The project provides detailed insights into the sentimental changes across music eras through visualization techniques such as word clouds, confusion matrices, and classification reports.
+1. Remove duplicate title and artist pairs.
+2. Drop matched "lyrics" longer than 8,000 characters (book chapters and scripts returned by the lyrics search): 28 songs.
+3. Score every lyric line with VADER; a song's score is the mean over its lines.
+4. Group by release decade with 95% bootstrap intervals.
 
-## Future Enhancements
+## Results (569 songs)
 
-- Explore more advanced sentiment analysis techniques.
-- Incorporate deep learning models for improved sentiment classification.
-- Extend the analysis to include sentiment trends across different genres and regions.
+* 53% lean positive, 16% negative, 31% neutral.
+* The 1980s score highest (+0.13). Other decades with enough songs sit between +0.05 and +0.07.
+* 196 songs get a different label than under the original method (stop words, including "not", removed; one score per whole song).
+* Logistic regression reproducing the VADER label: TF-IDF agrees 81.1% of the time against a 77.2% majority baseline. Bag of words and bigrams do no better than the baseline.
 
-## Acknowledgments
+These are lexicon scores, not human judgements, and the sample is from playlists, mostly recent songs.
 
-- Special thanks to the NLTK and scikit-learn communities for their invaluable contributions to natural language processing and machine learning.
+## Files
 
----
+| File | Content |
+|---|---|
+| `Music scraping(Selenium+API)-checkpoint.ipynb` | Collection (needs the keys in `.env.example`) |
+| `Data Processing-checkpoint.ipynb` | Merging and cleaning |
+| `Sentimental_labellingsh-checkpoint.ipynb` | Original labelling and models, kept for reference |
+| `sentiment_analysis.py` | Corrected analysis |
+| `web/` | Static results page |
+
+Authors: Hamza Khan and Shahzeb Faisal.

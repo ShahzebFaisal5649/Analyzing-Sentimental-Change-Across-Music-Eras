@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentiment across music eras</title>
+<meta name="description" content="How the sentiment of song lyrics differs by release decade, scored with VADER.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,700&family=Work+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23171411'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23b8321c'/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site"><div class="wrap">
+  <a class="brand" href="#main">Sentiment across music eras</a>
+  <nav aria-label="Sections"><a href="#record">Record</a><a href="#decades">Decades</a><a href="#songs">Songs</a><a href="#try">Score a line</a><a href="#method">Method</a></nav>
+</div></header>
+<main id="main" class="wrap">
+<section>
+  <h1>Do older songs sound happier on paper?</h1>
+  <p class="lede">A study of lyric sentiment in songs collected from Spotify playlists, scored line by line with the VADER lexicon and grouped by release decade.</p>
+  <dl class="figures" id="figures" aria-live="polite"><div><dt>Loading results</dt><dd>&hellip;</dd></div></dl>
+</section>
+<section id="record">
+  <h2>Every song on one record</h2>
+  <p>Each pin is a song. Distance from the centre is its release decade, oldest inside. Pin height is how strongly the lyrics lean, and colour is the direction.</p>
+  <div class="controls" id="decadeBtns" role="group" aria-label="Highlight a decade"></div>
+  <div class="stage" id="stage">
+    <p class="stage-loading">Loading 3D view</p>
+    <div class="stage-fallback" hidden><p>3D view unavailable. The decade chart and song table below hold the same data.</p></div>
+    <div class="stage-tip" hidden></div>
+    <div class="stage-ctl"><button data-zoom="0.85" aria-label="Zoom in">+</button><button data-zoom="1.18" aria-label="Zoom out">&minus;</button></div>
+  </div>
+  <p class="small legend"><span class="sw pos"></span>Positive <span class="sw neg"></span>Negative <span class="sw neu"></span>Neutral. Drag to turn, hover for the title.</p>
+</section>
+<section id="decades">
+  <div class="split">
+    <div><h2>By decade</h2>
+      <p>The dot is the mean song score on a scale from &minus;1 to 1. The bar is a 95% bootstrap interval: where it is wide, there are too few songs to say much.</p>
+      <p id="finding"></p></div>
+    <div><div class="scroll"><svg class="chart" id="decadeChart" role="img" aria-label="Mean sentiment per decade"></svg></div>
+      <div class="scroll"><table id="decadeTable"></table></div></div>
+  </div>
+</section>
+<section id="songs">
+  <h2>Songs and their scores</h2>
+  <div class="controls">
+    <div><label for="q">Search title or artist</label><input type="search" id="q" autocomplete="off"></div>
+    <div><label for="sort">Order by</label><select id="sort"><option value="hi">Most positive</option><option value="lo">Most negative</option><option value="new">Newest</option><option value="old">Oldest</option><option value="az">Title</option></select></div>
+    <button id="csv">Download CSV</button>
+  </div>
+  <p class="small muted" id="count" aria-live="polite"></p>
+  <div class="scroll"><table><thead><tr><th>Title</th><th>Artist</th><th class="num">Year</th><th class="num">Score</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <p><button id="more">Show more</button></p>
+  <p class="source">Lyrics are not reproduced here; only titles, artists, years and computed scores.</p>
+</section>
+<section id="try">
+  <div class="grid2">
+    <div><h2>Score a line yourself</h2>
+      <p>The same VADER rules, running in your browser. Try negation ("I am not happy") to see why removing stop words changes results.</p>
+      <label for="line">A line of text</label>
+      <textarea id="line" rows="4" style="width:100%">I don't love the way the night goes on</textarea></div>
+    <div class="panel" aria-live="polite"><p class="small muted">Compound score</p><p class="big" id="lineScore">&ndash;</p><p id="lineLabel"></p><div class="scroll"><table id="lineHits"></table></div></div>
+  </div>
+</section>
+<section id="method">
+  <h2>Method and what was fixed</h2>
+  <div class="grid2">
+    <div>
+      <h3>How the numbers are made</h3>
+      <p>Songs were gathered with the Spotify API and their lyrics with the Genius API. Duplicate title and artist pairs are removed, each lyric line is scored with VADER, and a song's score is the mean over its lines.</p>
+      <p><strong>Limits.</strong> This is a playlist sample, not a chart history: most songs are recent. VADER was built for social media text, so irony, metaphor and slang are often missed. There are no human labels, so no accuracy against real sentiment can be claimed.</p>
+      <h3>Models reproducing the lexicon</h3>
+      <p class="small">Logistic regression trained to predict the VADER label, 5-fold cross-validation. This measures agreement with VADER only.</p>
+      <div class="scroll"><table id="models"></table></div>
+    </div>
+    <div>
+      <h3>Errors found in the original notebooks</h3>
+      <ul id="fixes">
+        <li>Stop-word removal deleted "not", "no" and "don't" before scoring, which flips negated phrases. The original method also scored each song as one block of text, which pushes long lyrics to the extremes.</li>
+        <li><code>explode()</code> on a text column did nothing, so the "word level" analysis was really per song.</li>
+        <li>The confusion matrix titled "Bag of words" plotted the bigram network's predictions.</li>
+        <li>The same song counted several times when it appeared on several playlists.</li>
+        <li id="wrong">Some matched "lyrics" were not songs at all.</li>
+        <li>No comparison across eras was ever computed, although it is the title of the project.</li>
+        <li>API credentials were written into the scraping notebook.</li>
+      </ul>
+      <p><a href="https://github.com/ShahzebFaisal5649/Analyzing-Sentimental-Change-Across-Music-Eras">Source code and data on GitHub</a></p>
+      <pre>pip install -r requirements.txt
+python sentiment_analysis.py</pre>
+    </div>
+  </div>
+</section>
+</main>
+<footer><div class="wrap">Recorded results computed by <code>sentiment_analysis.py</code> from the repository's CSV files. VADER by C.J. Hutto and E. Gilbert, MIT licence.</div></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
