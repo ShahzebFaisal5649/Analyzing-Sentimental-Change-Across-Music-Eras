@@ -5,6 +5,7 @@
 """
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -21,18 +22,53 @@ KEY = ["Song_title", "artist_name"]
 vader = SentimentIntensityAnalyzer()
 # The lyrics search sometimes matched a book chapter or script instead of a song (up to 534,000 characters).
 MAX_LYRIC_CHARS = 8000
+# Tracks on these playlists have no words, so whatever the search returned belongs to something else.
+INSTRUMENTAL = {"Peaceful Piano"}
 
 
 def read(name):
     return pd.read_csv(ROOT / name, encoding="utf-8", encoding_errors="replace")
 
 
+SECTION = re.compile(r"^\[\s*(intro|verse|pre-chorus|post-chorus|chorus|bridge|refrain|hook|outro|interlude)", re.I)
+# Text the lyrics page adds around the song. "You might also like" sat inside every file and was scored as a positive line.
+PAGE_NOISE = re.compile(r"You might also like|See [^\n]{1,80}? Live|Get tickets as low as \$\d+")
+
+
 def lyric_lines(raw):
-    """Drop the Genius page header and [Chorus] markers, keep every word (negations included)."""
+    """Return (lines, sections): the lyric lines without page text, and [line number, part name] markers."""
     text = re.sub(r"^.*?Lyrics(?=\S|\s)", "", raw, count=1, flags=re.S) if "Contributor" in raw[:80] else raw
-    text = re.sub(r"\[[^\]]*\]", "", text)
+    text = PAGE_NOISE.sub("\n", text)
     text = re.sub(r"\d*\s*Embed\s*$", "", text)
-    return [line.strip() for line in text.split("\n") if line.strip()]
+    lines, sections = [], []
+    for line in text.split("\n"):
+        found = SECTION.match(line.strip())
+        if found:
+            sections.append([len(lines), found.group(1).lower()])
+        line = re.sub(r"\[[^\]]*\]", "", line).strip()
+        if line:
+            lines.append(line)
+    return lines, [s for s in sections if s[0] < len(lines)]
+
+
+def plain(title):
+    title = unicodedata.normalize("NFKD", title.replace("&", "and")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"\(.*?\)|\[.*?\]| - .*$| feat.*$|[^a-z0-9]", "", title)
+
+
+def match_problem(title, raw):
+    """The lyrics page starts with its own title. If that is not this song, the wrong text was fetched."""
+    found = re.match(r"^\d+\s*Contributors?(.*?)Lyrics", raw, re.S)
+    if not found:
+        return None
+    header = found.group(1).strip()
+    if "translation)" in header.lower():
+        return "A translation was fetched, not the original words", header
+    wanted, got = plain(title), plain(header)
+    whole = plain(header.replace(" - ", " "))  # "Artist - Title" headers
+    if not wanted or wanted in whole or (got and (wanted in got or got in wanted)):
+        return None
+    return "The words belong to a different title", header
 
 
 def label(score):
@@ -45,13 +81,25 @@ def main():
     lyrics = read("Spotify_song_with_lyrics.csv").drop_duplicates(KEY)
     songs = songs.merge(lyrics, on=KEY, how="left")
     wrong_match = songs["Lyrics"].str.len() > MAX_LYRIC_CHARS
+    excluded = [[r.Song_title, r.artist_name, int(r.Release_year), r.Playlist_name, "Not lyrics: a book chapter or script", ""]
+                for r in songs[wrong_match].itertuples()]
     songs = songs[~wrong_match].reset_index(drop=True)
+    problems = [match_problem(r.Song_title, r.Lyrics) if isinstance(r.Lyrics, str) else None for r in songs.itertuples()]
+    excluded += [[r.Song_title, r.artist_name, int(r.Release_year), r.Playlist_name, p[0], p[1][:80]]
+                 for r, p in zip(songs.itertuples(), problems) if p]
+    songs = songs[[p is None for p in problems]].reset_index(drop=True)
+    silent = songs["Playlist_name"].isin(INSTRUMENTAL)
+    excluded += [[r.Song_title, r.artist_name, int(r.Release_year), r.Playlist_name, "From an instrumental playlist", ""]
+                 for r in songs[silent].itertuples()]
+    songs = songs[~silent].reset_index(drop=True)
 
     # Line-by-line mean: VADER's compound score saturates near +/-1 on whole songs.
-    arcs = []
+    arcs, parts = [], []
     for row in songs.itertuples():
-        lines = lyric_lines(row.Lyrics) if isinstance(row.Lyrics, str) else [row.processed_lyrics]
+        lines, sections = lyric_lines(row.Lyrics) if isinstance(row.Lyrics, str) else ([row.processed_lyrics], [])
         arcs.append([vader.polarity_scores(l)["compound"] for l in lines or [""]])
+        parts.append(sections)
+    songs["sections"] = parts
     songs["score"] = [float(np.mean(a)) for a in arcs]
     songs["arc"] = [[int(round(v * 100)) for v in a] for a in arcs]
     songs["playlist"] = songs["Playlist_name"]
@@ -86,12 +134,12 @@ def main():
                        "confusion": confusion_matrix(y, pred, labels=["negative", "positive"]).tolist()})
 
     out = {
-        "rows_in_file": rows_in_file, "songs": len(songs), "wrong_matches": int(wrong_match.sum()),
+        "rows_in_file": rows_in_file, "songs": len(songs), "wrong_matches": len(excluded), "excluded": excluded,
         "labels": songs.label.value_counts().to_dict(),
         "changed_by_stopword_removal": int((songs.label != songs.original_label).sum()),
         "baseline": float((y == y.mode()[0]).mean()), "model_rows": len(data),
         "decades": decades, "models": models,
-        "tracks": [[r.Song_title, r.artist_name, int(r.Release_year), round(r.score, 3), r.arc, r.playlist] for r in songs.itertuples()],
+        "tracks": [[r.Song_title, r.artist_name, int(r.Release_year), round(r.score, 3), r.arc, r.playlist, r.sections] for r in songs.itertuples()],
     }
     (ROOT / "web").mkdir(exist_ok=True)
     (ROOT / "web" / "data.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

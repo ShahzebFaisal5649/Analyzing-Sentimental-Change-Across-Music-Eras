@@ -1,5 +1,5 @@
 // three.js stage: lazy, paused off screen, camera tweening, orbit, picking, scroll progress.
-const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js";
+// "three" and "three/addons/" are pinned by the import map in the HTML files.
 export const reducedMotion = () =>
   document.documentElement.dataset.motion === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -45,12 +45,14 @@ export function createStage(el, build, opts = {}) {
   ctl.flyTo = (v) => (pendingFly = v);
 
   async function start() {
-    const THREE = await import(THREE_URL);
+    const [THREE, { RGBELoader }, { RoundedBoxGeometry }] = await Promise.all([
+      import("three"), import("three/addons/loaders/RGBELoader.js"), import("three/addons/geometries/RoundedBoxGeometry.js"),
+    ]);
     if (disposed) return;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = opts.exposure ?? 1.05;
+    renderer.toneMappingExposure = opts.exposure ?? 1;
     renderer.shadowMap.enabled = !!opts.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const canvas = renderer.domElement;
@@ -66,23 +68,45 @@ export function createStage(el, build, opts = {}) {
     const camera = new THREE.PerspectiveCamera(opts.fov || 34, 1, 0.1, 500);
     const view = { yaw: opts.yaw ?? 0.6, pitch: opts.pitch ?? 0.55, dist: opts.dist ?? 16, tx: 0, ty: 0, tz: 0 };
     [view.tx, view.ty, view.tz] = opts.target || [0, 0, 0];
-    scene.add(new THREE.HemisphereLight(0xffffff, opts.ground ?? 0x3a3a40, opts.ambient ?? 1.4));
-    const sun = new THREE.DirectionalLight(0xfff3e2, opts.sun ?? 2.4);
-    sun.position.set(7, 12, 5);
+    scene.add(new THREE.HemisphereLight(0xfff8ec, 0x1a1712, 0.35));
+    const sun = new THREE.DirectionalLight(0xfff1dc, opts.sun ?? 2.2);
+    sun.position.set(-7, 14, 8);
     if (opts.shadows) {
       sun.castShadow = true;
-      sun.shadow.mapSize.set(1024, 1024);
-      Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, far: 50 });
-      sun.shadow.bias = -0.0005;
-      sun.shadow.radius = 4;
+      sun.shadow.mapSize.set(2048, 2048);
+      Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 60 });
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.02;
+      sun.shadow.radius = 5;
     }
     scene.add(sun);
-    const rim = new THREE.DirectionalLight(opts.rim ?? 0x9fc4ff, 0.9);
-    rim.position.set(-8, 5, -6);
-    scene.add(rim);
+    let envMap = null;
+    const textures = [];
+    new RGBELoader().load("assets/studio.hdr", (hdr) => {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envMap = pmrem.fromEquirectangular(hdr).texture;
+      hdr.dispose();
+      pmrem.dispose();
+      if (disposed) return envMap.dispose();
+      scene.environment = envMap;
+      scene.environmentIntensity = opts.env ?? 0.75;
+      show();
+    }, undefined, () => show());
+    // Show the canvas once the lighting has arrived, or after a few seconds without it.
+    const show = () => (el.classList.add("ready"), (dirty = true));
+    setTimeout(() => !disposed && show(), 5000);
+    const loader = new THREE.TextureLoader();
+    const texture = (url, { srgb, repeat } = {}) => {
+      const t = loader.load(url, () => (dirty = true));
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      if (repeat) (t.wrapS = t.wrapT = THREE.RepeatWrapping), t.repeat.set(...repeat);
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      textures.push(t);
+      return t;
+    };
 
     let dirty = true;
-    const api = build(THREE, scene, camera, { invalidate: () => (dirty = true), el }) || {};
+    const api = build(THREE, scene, camera, { invalidate: () => (dirty = true), el, texture, RoundedBoxGeometry }) || {};
     ctl.api = api;
     ctl.refresh = () => (dirty = true);
     // camera tween
@@ -191,9 +215,9 @@ export function createStage(el, build, opts = {}) {
       el.append(zooms);
     }
 
-    el.classList.add("ready");
     let last = performance.now(), intro = reducedMotion() ? 1 : 0, elapsed = 0;
     const place = () => {
+      // Keep a box of opts.fit (width over height) in view on tall screens.
       const narrow = Math.max(1, (opts.fit || 1.3) / camera.aspect);
       const ease = 1 - Math.pow(1 - intro, 3);
       const d = view.dist * narrow * (1 + (1 - ease) * 0.45), yaw = view.yaw - (1 - ease) * 0.7;
@@ -212,6 +236,9 @@ export function createStage(el, build, opts = {}) {
         renderer.setAnimationLoop(null);
         ro.disconnect();
         io.disconnect();
+        textures.forEach((t) => t.dispose());
+        envMap?.dispose();
+        api.dispose?.();
         scene.traverse((o) => {
           o.geometry?.dispose();
           [].concat(o.material || []).forEach((m) => (m.map?.dispose(), m.dispose()));

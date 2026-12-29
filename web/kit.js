@@ -75,7 +75,7 @@ export function download(name, content, type = "text/csv") {
   setTimeout(() => URL.revokeObjectURL(a.href), 500);
 }
 export const toCsv = (rows) =>
-  rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""').replace(/^([=+@])/, "'$1")}"`).join(",")).join("\n");
+  rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""').replace(/^([=+@\t\r]|-(?!\d))/, "'$1")}"`).join(",")).join("\n");
 
 export async function loadJson(url) {
   const r = await fetch(url);
@@ -107,7 +107,7 @@ export function reveal(root = document) {
         observer.unobserve(e.target);
         if (e.target.dataset.count !== undefined) countUp(e.target, +e.target.dataset.count, formats[e.target.dataset.format || "int"]);
       }),
-    { threshold: 0.12 }
+    { rootMargin: "0px 0px -40px 0px" } // a ratio threshold never fires for very tall cards
   );
   root.querySelectorAll("[data-reveal]:not(.in), [data-count]:not(.in)").forEach((n, i) => {
     n.style.setProperty("--delay", (i % 6) * 60 + "ms");
@@ -244,6 +244,14 @@ export function dataTable({ cols, rows, pageSize = 20, onRow, csvName, searchLab
 }
 
 // ---------- application shell
+// A hand-edited address such as #/artist/100% must not break the router.
+const safeDecode = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
 export function createApp({ name, mark, home = "index.html", nav, routes, search, notes = [], settings, prefix }) {
   const prefs = store.get(prefix + ".prefs", {});
   const applyPrefs = () => {
@@ -330,7 +338,7 @@ export function createApp({ name, mark, home = "index.html", nav, routes, search
     const set = (k, v) => ((prefs[k] = v), store.set(prefix + ".prefs", prefs), applyPrefs());
     root.append(pageHead("Settings", "Preferences are saved on this device."),
       card("Appearance",
-        h("div", { class: "setting" }, h("div", null, h("h3", null, "Theme"), h("p", null, "Colour scheme of the workspace.")), segmented([["default", "Default"], ["alt", "Alternate"]], prefs.theme || "default", (v) => set("theme", v), "Theme")),
+        h("div", { class: "setting" }, h("div", null, h("h3", null, "Theme"), h("p", null, "Colour scheme of the workspace.")), segmented([["default", "Black sleeve"], ["alt", "Cream sleeve"]], prefs.theme || "default", (v) => set("theme", v), "Theme")),
         h("div", { class: "setting" }, h("div", null, h("h3", null, "Motion"), h("p", null, "Transitions, counters and camera movement.")), segmented([["on", "On"], ["off", "Reduced"]], prefs.motion || "on", (v) => set("motion", v), "Motion")),
         h("div", { class: "setting" }, h("div", null, h("h3", null, "Density"), h("p", null, "Spacing of tables and lists.")), segmented([["comfortable", "Comfortable"], ["compact", "Compact"]], prefs.density || "comfortable", (v) => set("density", v), "Density"))),
       card("Your data",
@@ -347,7 +355,7 @@ export function createApp({ name, mark, home = "index.html", nav, routes, search
 
   let cleanup = null, first = true;
   async function render() {
-    const [path = "", ...params] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+    const [path = "", ...params] = location.hash.replace(/^#\/?/, "").split("/").map(safeDecode);
     const view = path === "settings" ? settingsView : routes[path || nav.find((n) => n.path !== undefined).path];
     toggle(false);
     const draw = async () => {

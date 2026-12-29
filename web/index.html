@@ -4,17 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Liner Notes · how lyrics feel, decade by decade</title>
-<meta name="description" content="Explore the sentiment of 569 songs from the 1960s to the 2020s, and analyse your own lyrics.">
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Work+Sans:wght@400;600&display=swap" rel="stylesheet">
+<meta name="description" content="Explore the sentiment of the lyrics of 556 songs from the 1960s to the 2020s, and analyse your own lyrics.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="theme.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23181412'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23b4341d'/%3E%3C/svg%3E">
-<style>.hero{background:var(--stage);color:var(--stage-ink)}.hero-copy p{color:#c9bfac}.hero .btn:not(.primary){background:transparent;color:var(--stage-ink);border-color:#6a5f52}
-.land-nav:not(.solid),.land-nav:not(.solid) a:not(.btn),.land-nav:not(.solid) .brand{color:var(--stage-ink)}</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23111111' stroke='%23efe6d2'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23a68a00'/%3E%3C/svg%3E">
+<style>.hero .stage{background:#111111;height:100%}
+.hero-copy{max-width:660px}.hero h1{font-size:clamp(2.4rem,4.6vw,4.4rem)}
+.land-nav:not(.solid),.land-nav:not(.solid) a:not(.btn),.land-nav:not(.solid) .brand{color:#efe6d2}
+.band{scroll-margin-top:56px}
+@media (max-width:860px){.hero .stage{height:56svh;min-height:380px}}
+@media (max-width:720px){.land-nav .links a:not(.btn){display:inline;font-size:.82rem}.land-nav .links{gap:10px}.land-nav .links .btn{display:none}}
+@media (max-width:420px){.land-nav .brand span{display:none}}</style>
 </head>
 <body>
 <header class="land-nav">
-  <a class="brand" href="index.html"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#181412" stroke="#8a7f70"/><circle cx="16" cy="16" r="5" fill="#b4341d"/></svg>Liner Notes</a>
-  <div class="links"><a href="#story">The record</a><a href="#tools">What you can do</a><a class="btn primary" href="app.html">Open the workspace</a></div>
+  <a class="brand" href="index.html"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#111111" stroke="#efe6d2"/><circle cx="16" cy="16" r="6" fill="#a68a00"/></svg><span>Liner Notes</span></a>
+  <div class="links"><a href="#story">The record</a><a href="#crates">The decades</a><a href="#tools">Tools</a><a class="btn primary" href="app.html">Open the workspace</a></div>
 </header>
 <main>
 <section class="hero">
@@ -27,12 +34,17 @@
 </section>
 <section class="band" id="story"><div class="inner story">
   <div>
-    <div class="step"><h3>The whole catalogue</h3><p>Green pins lean positive, red pins negative, and height shows how strongly. Oldest songs sit nearest the label, newest at the rim.</p></div>
-    <div class="step"><h3>The 1980s stand out</h3><p>They carry the highest average score in the collection, and not one song from the decade lands on the negative side.</p></div>
-    <div class="step"><h3>The 1970s run darker</h3><p>About a quarter of them score negative, more than twice the share of the 1990s.</p></div>
-    <div class="step"><h3>The 2020s are the crowd</h3><p>Nearly half the collection is recent, so this is a picture of playlists people build today, not of every chart.</p></div>
+    <div class="step"><h3>The whole collection</h3><p>Gold pins lean positive, blue pins negative, and height shows how strongly. Oldest songs sit nearest the label, newest at the rim.</p></div>
+    <div class="step"><h3>The 1980s score highest</h3><p id="s80"></p></div>
+    <div class="step"><h3>The 1970s come from one crate</h3><p id="s70"></p></div>
+    <div class="step"><h3>The 2020s are the crowd</h3><p id="s20"></p></div>
   </div>
   <div class="sticky"><div class="stage" id="tour"></div></div>
+</div></section>
+<section class="band" id="crates"><div class="inner">
+  <h2>Flip through the decades</h2>
+  <p class="lede">Each sleeve holds one decade, and every dot printed on it is one song. Pick one to open it.</p>
+  <div class="stage" id="crate"></div>
 </div></section>
 <section class="band"><div class="inner">
   <h2>The numbers behind the pins</h2>
@@ -40,16 +52,18 @@
 </div></section>
 <section class="band" id="tools"><div class="inner">
   <h2>Built for poking around</h2>
-  <p class="lede">A library, an era comparison and a lyric analyser that runs entirely in your browser.</p>
+  <p class="lede">A library, a like-for-like decade test, setlists and a lyric analyser that runs in your browser.</p>
   <div class="feature-rows">
-    <a href="app.html#/library" data-reveal><h3>Library</h3><p>Search, sort and export every song. Each has its own page with a line-by-line emotional arc.</p><b>&rarr;</b></a>
-    <a href="app.html#/eras" data-reveal><h3>Eras</h3><p>Put two decades side by side and see whether the difference is bigger than chance.</p><b>&rarr;</b></a>
-    <a href="app.html#/analyzer" data-reveal><h3>Analyser</h3><p>Paste your own words and watch the shape of the song build in 3D. Keep the ones you like.</p><b>&rarr;</b></a>
-    <a href="app.html#/method" data-reveal><h3>Method</h3><p>How scores are made, what they cannot tell you, and how the models compare with a plain baseline.</p><b>&rarr;</b></a>
+    <a href="app.html#/library" data-reveal><h3>Library</h3><p>Search, sort and export every song. Each has its own page with a line-by-line arc and a verse against chorus breakdown.</p><b>&rarr;</b></a>
+    <a href="app.html#/eras" data-reveal><h3>Decades</h3><p>Test whether two decades really differ, on the whole collection or within one playlist.</p><b>&rarr;</b></a>
+    <a href="app.html#/compare" data-reveal><h3>Compare songs</h3><p>Lay two arcs over each other and see where the moods part.</p><b>&rarr;</b></a>
+    <a href="app.html#/setlist" data-reveal><h3>Setlists</h3><p>Order songs to build up, wind down or peak in the middle, then share the link.</p><b>&rarr;</b></a>
+    <a href="app.html#/analyzer" data-reveal><h3>Analyser</h3><p>Paste your own words, see which ones move the score and compare two drafts.</p><b>&rarr;</b></a>
+    <a href="app.html#/data" data-reveal><h3>Data check</h3><p>Which songs were left out, and why.</p><b>&rarr;</b></a>
   </div>
 </div></section>
 </main>
-<footer class="foot"><span>Scores use the VADER lexicon (C.J. Hutto and E. Gilbert, MIT licence). Lyrics are not reproduced.</span><a href="https://github.com/ShahzebFaisal5649/Analyzing-Sentimental-Change-Across-Music-Eras">Source on GitHub</a></footer>
+<footer class="foot"><span>Scores use the VADER lexicon (C.J. Hutto and E. Gilbert, MIT licence). Lyrics are not reproduced. 3D textures and lighting: Poly Haven, CC0.</span><a href="https://github.com/ShahzebFaisal5649/Analyzing-Sentimental-Change-Across-Music-Eras">Source on GitHub</a></footer>
 <script type="module" src="home.js"></script>
 </body>
 </html>

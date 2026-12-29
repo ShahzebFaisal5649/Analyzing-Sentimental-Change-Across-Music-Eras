@@ -1,208 +1,427 @@
-import { createStage } from "./scene.js";
+import { createStage, reducedMotion } from "./scene.js";
 
 export const fmt = (v) => (v > 0 ? "+" : "") + v.toFixed(2);
-const COL = { pos: 0x46b98a, neg: 0xe8573b, neu: 0xc9bfac, dim: 0x3b342e };
-const tone = (v) => (v >= 0.05 ? COL.pos : v <= -0.05 ? COL.neg : COL.neu);
+export const TONE = { pos: "#d3a80f", neg: "#4f88c4", neu: "#8f8773", dim: "#34312c" };
+const tone = (v) => (v >= 0.05 ? TONE.pos : v <= -0.05 ? TONE.neg : TONE.neu);
+const decadeOf = (year) => Math.floor(year / 10) * 10;
+const SANS = '"Archivo", "Arial Narrow", sans-serif';
 
-// A turntable: one pin per song, radius = decade, pin height = strength of the lyric score.
-export function recordStage(el, data, { onPick, focus = null, ...opts } = {}) {
+function paint(THREE, w, h, draw, srgb = true) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  draw(c.getContext("2d"), w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+const walnut = (THREE, host, repeat, extra = {}) =>
+  new THREE.MeshPhysicalMaterial({
+    map: host.texture("assets/walnut_diff.jpg", { srgb: true, repeat }),
+    roughnessMap: host.texture("assets/walnut_rough.jpg", { repeat }),
+    normalMap: host.texture("assets/walnut_nor_gl.jpg", { repeat }),
+    clearcoat: 0.12, clearcoatRoughness: 0.3, ...extra,
+  });
+
+// A vinyl record: black PVC with groove normals and a tangential anisotropy direction, so the light
+// breaks into the two wedges seen on a real record.
+function vinylMaterial(THREE, radius, gaps) {
+  const S = 1024;
+  const normal = paint(THREE, S, S, (g) => {
+    g.fillStyle = "rgb(128,128,255)";
+    g.fillRect(0, 0, S, S);
+    for (let r = 0.33; r < 0.98; r += 0.0046) {
+      const R = (r * S) / 2;
+      g.lineWidth = 1;
+      g.strokeStyle = "rgba(150,150,250,.55)";
+      g.beginPath(), g.arc(S / 2, S / 2, R, 0, 7), g.stroke();
+      g.strokeStyle = "rgba(106,106,250,.55)";
+      g.beginPath(), g.arc(S / 2, S / 2, R + 1.2, 0, 7), g.stroke();
+    }
+    for (const gap of gaps) {
+      g.lineWidth = 5;
+      g.strokeStyle = "rgb(128,128,255)";
+      g.beginPath(), g.arc(S / 2, S / 2, (gap / radius) * (S / 2), 0, 7), g.stroke();
+    }
+  }, false);
+  const direction = paint(THREE, 256, 256, (g, w, h) => {
+    const img = g.createImageData(w, h);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const a = Math.atan2(h / 2 - y, x - w / 2), i = (y * w + x) * 4;
+        img.data[i] = 128 - Math.sin(a) * 127;
+        img.data[i + 1] = 128 + Math.cos(a) * 127;
+        img.data[i + 2] = 255;
+        img.data[i + 3] = 255;
+      }
+    g.putImageData(img, 0, 0);
+  }, false);
+  return new THREE.MeshPhysicalMaterial({
+    color: 0x0b0b0c, roughness: 0.34, metalness: 0.15, normalMap: normal, normalScale: new THREE.Vector2(0.45, 0.45),
+    anisotropy: 0.85, anisotropyMap: direction, clearcoat: 0.25, clearcoatRoughness: 0.25,
+  });
+}
+
+// A deck with one pin per song: distance from the centre is the decade, height the strength of the score.
+export function recordStage(el, data, { onPick, focus = null, controls = true, ...opts } = {}) {
   const decades = data.decades.map((d) => d.decade);
-  let current = focus, apply = () => {};
+  let current = focus, apply = () => {}, pinsOn = true, playing = !reducedMotion(), setPins = () => {};
   const ctl = createStage(el, (THREE, scene, camera, host) => {
-    const R0 = 1.7, R1 = 6.4, band = (R1 - R0) / decades.length;
+    const R0 = 2.35, R1 = 6.25, RV = 6.55, band = (R1 - R0) / decades.length, TOP = 0;
+    const M = (color, o = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.45, ...o });
+    const alu = M(0xc9c7c1, { metalness: 1, roughness: 0.3 });
+    const chrome = M(0xf0efec, { metalness: 1, roughness: 0.12 });
+    const black = M(0x0d0d0d, { roughness: 0.38, clearcoat: 0.4 });
+    const add = (parent, geo, mat, x = 0, y = 0, z = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const cyl = (r, h, seg = 64, r2 = r) => new THREE.CylinderGeometry(r, r2, h, seg);
     const deck = new THREE.Group();
     scene.add(deck);
-    const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, ...o });
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.7, 14.4), std(0x4a2f22, { roughness: 0.65 }));
-    plinth.position.set(0.9, -0.75, 0);
-    plinth.receiveShadow = true;
-    const platter = new THREE.Mesh(new THREE.CylinderGeometry(R1 + 0.55, R1 + 0.6, 0.3, 128), std(0xa9a49a, { metalness: 0.85, roughness: 0.32 }));
-    platter.position.y = -0.28;
-    const vinyl = new THREE.Mesh(new THREE.CylinderGeometry(R1 + 0.3, R1 + 0.3, 0.14, 160), std(0x141110, { metalness: 0.45, roughness: 0.3 }));
-    vinyl.position.y = -0.07;
-    vinyl.receiveShadow = true;
-    deck.add(plinth, platter, vinyl);
-    for (let r = R0; r <= R1 + 0.01; r += band / 7) {
-      const edge = Math.abs((r - R0) / band - Math.round((r - R0) / band)) < 0.01;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, edge ? 0.018 : 0.006, 6, 200), std(edge ? 0x8a7f70 : 0x3b332c, { metalness: 0.5 }));
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.004;
-      deck.add(ring);
+    // plinth and feet
+    add(deck, new host.RoundedBoxGeometry(18, 1.35, 15, 5, 0.3), walnut(THREE, host, [1.4, 1.2], { color: 0xc07c4e, envMapIntensity: 0.25 }), 1.35, -1.32, 0);
+    for (const [x, z] of [[-6.6, -6.3], [9.3, -6.3], [-6.6, 6.3], [9.3, 6.3]]) {
+      add(deck, cyl(0.75, 0.55, 40, 0.85), black, x, -2.2, z);
+      add(deck, cyl(0.8, 0.12, 40), alu, x, -1.95, z);
     }
-    const labelDisc = new THREE.Mesh(new THREE.CylinderGeometry(R0 - 0.2, R0 - 0.2, 0.05, 72), std(0xb4341d, { roughness: 0.75 }));
-    labelDisc.position.y = 0.02;
-    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.55, 24), std(0xe6e1d6, { metalness: 0.95, roughness: 0.2 }));
-    spindle.position.y = 0.26;
-    deck.add(labelDisc, spindle);
+    const table = add(scene, new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x020202, roughness: 1, envMapIntensity: 0.05 }), 0, -2.49, 0);
+    table.rotation.x = -Math.PI / 2;
+    table.castShadow = false;
+    // platter with strobe dots
+    add(deck, cyl(RV + 0.28, 0.14, 160), alu, 0, -0.57, 0);
+    add(deck, cyl(RV + 0.18, 0.36, 160), M(0x8f8d87, { metalness: 1, roughness: 0.38 }), 0, -0.34, 0);
+    const spin = new THREE.Group();
+    deck.add(spin);
+    const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.055, 8, 6), chrome, 150);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+    for (let i = 0; i < 150; i++) {
+      const a = (i / 150) * Math.PI * 2;
+      dots.setMatrixAt(i, m4.makeTranslation(Math.cos(a) * (RV + 0.19), -0.32, Math.sin(a) * (RV + 0.19)));
+    }
+    spin.add(dots);
+    // record
+    const gaps = decades.map((_, i) => R0 + band * i);
+    add(spin, cyl(RV, 0.12, 180), black, 0, TOP - 0.1, 0);
+    const face = add(spin, new THREE.CircleGeometry(RV, 180), vinylMaterial(THREE, RV, gaps), 0, TOP - 0.038, 0);
+    face.rotation.x = -Math.PI / 2;
+    const labelMap = paint(THREE, 512, 512, (g, w) => {
+      g.fillStyle = "#efe6d2";
+      g.fillRect(0, 0, w, w);
+      g.fillStyle = "#a68a00";
+      g.beginPath(), g.arc(256, 256, 256, Math.PI, 0), g.fill();
+      g.fillStyle = "#111111";
+      g.textAlign = "center";
+      g.font = `800 56px ${SANS}`;
+      g.fillText("LINER NOTES", 256, 150);
+      g.font = `600 26px ${SANS}`;
+      g.fillText("SIDE A    33 \u2153 RPM", 256, 196);
+      g.fillText(`${data.songs} SONGS SCORED`, 256, 370);
+      g.fillText(`${decades[0]}s TO ${decades.at(-1)}s`, 256, 408);
+    });
+    const label = add(spin, new THREE.CircleGeometry(R0 - 0.3, 96), M(0xd8d4cc, { map: labelMap, roughness: 0.75, envMapIntensity: 0.35 }), 0, TOP - 0.02, 0);
+    label.rotation.x = -Math.PI / 2;
+    add(deck, cyl(0.11, 0.62, 32), chrome, 0, 0.24, 0);
+    add(deck, new THREE.SphereGeometry(0.11, 24, 12), chrome, 0, 0.55, 0);
     // tonearm
-    const chrome = std(0xd9d4c9, { metalness: 0.9, roughness: 0.25 });
+    const pivot = new THREE.Vector3(8.35, 0.75, -3.9);
+    add(deck, cyl(1.15, 0.3), black, pivot.x, -0.5, pivot.z);
+    add(deck, cyl(0.82, 0.55), alu, pivot.x, -0.1, pivot.z);
+    add(deck, cyl(0.3, 0.9, 32), chrome, pivot.x, 0.4, pivot.z);
     const arm = new THREE.Group();
-    arm.position.set(7.6, 0, -4.6);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.85, 0.7, 40), chrome);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.5, 24), chrome);
-    post.position.y = 0.6;
-    const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0.5, 1.35, -0.6), new THREE.Vector3(0, 1.35, 0), new THREE.Vector3(-0.7, 1.35, 3.4), new THREE.Vector3(-2.1, 1.15, 5.6)]);
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 60, 0.09, 12), chrome);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.85), std(0x1d1a18));
-    head.position.set(-2.25, 1.06, 5.85);
-    head.rotation.y = -0.6;
-    const weight = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.55, 24), chrome);
-    weight.position.set(0.55, 1.35, -0.7);
-    weight.rotation.x = Math.PI / 2;
-    arm.add(base, post, tube, head, weight);
+    arm.position.copy(pivot);
     deck.add(arm);
-    arm.traverse((o) => (o.castShadow = true));
+    add(arm, new host.RoundedBoxGeometry(0.7, 0.45, 0.9, 3, 0.1), alu);
+    const curve = new THREE.CatmullRomCurve3([[0, 0, -1.6], [0, 0, 0], [0, 0.02, 2.6], [-0.18, 0.02, 4.9], [-0.55, 0, 6.3]].map((p) => new THREE.Vector3(...p)));
+    add(arm, new THREE.TubeGeometry(curve, 90, 0.11, 20), chrome);
+    const weight = add(arm, cyl(0.46, 0.8, 48), black, 0, 0, -1.55);
+    weight.rotation.x = Math.PI / 2;
+    for (let i = 0; i < 4; i++) add(arm, new THREE.TorusGeometry(0.462, 0.018, 6, 48), alu, 0, 0, -1.85 + i * 0.2);
+    const head = new THREE.Group();
+    head.position.set(-0.72, -0.02, 6.72);
+    head.rotation.y = -0.38;
+    arm.add(head);
+    add(head, new host.RoundedBoxGeometry(0.52, 0.16, 1.05, 3, 0.06), black);
+    add(head, new host.RoundedBoxGeometry(0.4, 0.3, 0.55, 3, 0.05), M(0xa68a00, { metalness: 0.5, roughness: 0.35 }), 0, -0.22, 0.1);
+    add(head, cyl(0.02, 0.34, 8, 0.004), chrome, 0, -0.5, 0.3);
+    add(head, new host.RoundedBoxGeometry(0.34, 0.05, 0.12, 2, 0.02), chrome, 0.36, 0.02, 0.45);
+    // rest post, start button, speed buttons, pitch slider
+    add(deck, cyl(0.16, 1.1, 24), alu, 8.95, -0.1, 0.9);
+    add(deck, new host.RoundedBoxGeometry(0.55, 0.18, 0.3, 2, 0.06), black, 8.7, 0.5, 0.9);
+    const start = add(deck, cyl(0.85, 0.24, 48), alu, -6.2, -0.55, 6.1);
+    add(deck, cyl(0.62, 0.1, 48), black, -6.2, -0.39, 6.1);
+    for (const [i, x] of [-4.7, -3.7].entries()) add(deck, new host.RoundedBoxGeometry(0.75, 0.18, 0.45, 2, 0.06), i ? black : alu, x - 0.1, -0.58, 6.55);
+    add(deck, new host.RoundedBoxGeometry(0.22, 0.04, 4.4, 2, 0.02), black, 9.25, -0.63, 4.1);
+    add(deck, new host.RoundedBoxGeometry(0.85, 0.32, 0.45, 3, 0.1), alu, 9.25, -0.5, 4.1);
+    for (let z = 2.2; z <= 6; z += 0.38) add(deck, new THREE.BoxGeometry(0.28, 0.02, 0.04), alu, 8.75, -0.62, z);
 
+    // song pins
     const n = data.tracks.length;
-    const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 6), std(0xffffff), n);
-    const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 14, 10), std(0xffffff, { roughness: 0.3, metalness: 0.2 }), n);
+    const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.014, 0.008, 1, 8), chrome, n);
+    const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.105, 18, 12), M(0xffffff, { roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.15, envMapIntensity: 0.45 }), n);
     heads.castShadow = stems.castShadow = true;
     const pins = new THREE.Group();
     pins.add(stems, heads);
-    deck.add(pins);
+    spin.add(pins);
     const seen = {};
     const spots = data.tracks.map((t) => {
-      const dec = Math.floor(t[2] / 10) * 10, i = decades.indexOf(dec), k = (seen[dec] = (seen[dec] || 0) + 1);
-      const radius = R0 + band * i + band * (0.1 + 0.8 * ((k * 0.754877) % 1)), a = ((k * 0.618034) % 1) * Math.PI * 2;
-      return { x: Math.cos(a) * radius, z: Math.sin(a) * radius, h: 0.14 + Math.abs(t[3]) * 3.4, dec, t, now: 0, goal: 0 };
+      const dec = decadeOf(t[2]), i = decades.indexOf(dec), k = (seen[dec] = (seen[dec] || 0) + 1);
+      const radius = R0 + band * i + band * (0.12 + 0.76 * ((k * 0.754877) % 1)), a = ((k * 0.618034) % 1) * Math.PI * 2;
+      return { x: Math.cos(a) * radius, z: Math.sin(a) * radius, h: 0.14 + Math.abs(t[3]) * 2.7, dec, t, now: 0, goal: 0 };
     });
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(), color = new THREE.Color();
+    const color = new THREE.Color();
     let hovered = -1, growing = true;
     apply = () => {
       spots.forEach((p, i) => {
         const on = current === null || p.dec === current;
-        p.goal = on ? p.h : 0.05;
-        color.setHex(on ? tone(p.t[3]) : COL.dim);
-        stems.setColorAt(i, color);
-        heads.setColorAt(i, color);
+        p.goal = !pinsOn ? 0 : on ? p.h : 0.06;
+        heads.setColorAt(i, color.set(on ? tone(p.t[3]) : TONE.dim));
       });
-      stems.instanceColor.needsUpdate = heads.instanceColor.needsUpdate = true;
+      heads.instanceColor.needsUpdate = true;
       growing = true;
       host.invalidate();
     };
-    apply();
     const place = (dt, still) => {
       let moving = false;
       spots.forEach((p, i) => {
-        p.now = still ? p.goal : p.now + (p.goal - p.now) * Math.min(1, dt * 5);
+        p.now = still ? p.goal : p.now + (p.goal - p.now) * Math.min(1, dt * 4);
         if (Math.abs(p.goal - p.now) > 0.003) moving = true;
-        const big = i === hovered ? 2.2 : 1;
-        stems.setMatrixAt(i, m.compose(v.set(p.x, p.now / 2, p.z), q, s.set(1, Math.max(p.now, 0.001), 1)));
-        heads.setMatrixAt(i, m.compose(v.set(p.x, p.now, p.z), q, s.set(big, big, big)));
+        const big = i === hovered ? 2 : p.now < 0.02 ? 0.001 : 1;
+        stems.setMatrixAt(i, m4.compose(v.set(p.x, p.now / 2, p.z), q, s.set(1, Math.max(p.now, 0.001), 1)));
+        heads.setMatrixAt(i, m4.compose(v.set(p.x, p.now, p.z), q, s.set(big, big, big)));
       });
       stems.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
       heads.computeBoundingSphere();
       return moving;
     };
+    apply();
     place(0, true);
     spots.forEach((p) => (p.now = 0));
+    // tonearm positions: parked on its rest, or over the record while the deck plays without pins
+    let yaw = 0, lift = 0, speed = 0, played = 0, over = false;
+    setPins = () => (apply(), (played = 0));
     return {
-      pickables: () => [heads],
+      pickables: () => (pinsOn ? [heads] : []),
       describe: (hit) => {
         const t = spots[hit.instanceId].t;
         return `${t[0]}\n${t[1]}, ${t[2]}\nscore ${fmt(t[3])}`;
       },
       hover: (hit) => {
         const id = hit ? hit.instanceId : -1;
+        over = !!hit;
         if (id !== hovered) (hovered = id), (growing = true);
       },
       click: onPick && ((hit) => onPick(hit.instanceId)),
       tick: (dt, t, still) => {
         const was = growing;
         if (growing) growing = place(dt, still);
-        return was;
+        const want = playing && !over ? (pinsOn ? 0.16 : 3.49) : 0;
+        speed = still ? 0 : speed + (want - speed) * Math.min(1, dt * 3);
+        spin.rotation.y -= speed * dt;
+        const needle = playing && !pinsOn;
+        if (needle) played = Math.min(1, played + dt / 120);
+        const goalYaw = needle ? -0.46 - played * 0.3 : 0.015, goalLift = needle && Math.abs(goalYaw - yaw) < 0.04 ? -0.052 : 0.02;
+        const k = still ? 1 : Math.min(1, dt * 2.4);
+        const moved = Math.abs(goalYaw - yaw) + Math.abs(goalLift - lift) > 0.001;
+        yaw += (goalYaw - yaw) * k;
+        lift += (goalLift - lift) * k;
+        arm.rotation.set(-lift, yaw, 0, "YXZ");
+        start.position.y = playing ? -0.6 : -0.55;
+        return was || moved || speed > 0.002;
       },
     };
-  }, { dist: 23, pitch: 0.66, yaw: 0.45, fit: 1.5, target: [0.3, 0, 0.2], shadows: true, rim: 0xffd2a8, label: "Turntable with one pin per song", ...opts });
+  }, { dist: 30, pitch: 0.7, yaw: 0.28, fit: 1.45, target: [1.1, -0.4, 0.3], shadows: true, fov: 30, label: "Record deck with one pin per song", ...opts });
   ctl.setFocus = (d) => ((current = d), apply());
+  if (controls) {
+    const button = (text, pressed, run) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: text });
+      b.setAttribute("aria-pressed", String(pressed));
+      b.onclick = () => b.setAttribute("aria-pressed", String(run()));
+      return b;
+    };
+    const bar = document.createElement("div");
+    bar.className = "deck-controls";
+    bar.append(
+      button("Spin", playing, () => (playing = !playing)),
+      button("Song pins", pinsOn, () => ((pinsOn = !pinsOn), setPins(), pinsOn))
+    );
+    el.append(bar);
+  }
   return ctl;
 }
 
-// Decades x score bins, as a city of columns.
-export function erasStage(el, data, opts = {}) {
-  const BINS = 12;
-  const grid = data.decades.map((d) => {
-    const rows = data.tracks.filter((t) => Math.floor(t[2] / 10) * 10 === d.decade);
-    const bins = Array(BINS).fill(0);
-    rows.forEach((t) => bins[Math.max(0, Math.min(BINS - 1, Math.floor((t[3] + 0.3) / 0.05)))]++);
-    return { decade: d.decade, total: rows.length, bins: bins.map((c) => ({ c, share: c / rows.length })) };
+// Sleeve art is the data itself: one dot per song in that decade, brightest first.
+function sleeveArt(g, S, d, scores, index) {
+  const looks = [["#a68a00", "#111111"], ["#efe6d2", "#111111"], ["#111111", "#efe6d2"], ["#2c3e50", "#efe6d2"]];
+  const [ground, ink] = looks[index % looks.length];
+  g.fillStyle = ground;
+  g.fillRect(0, 0, S, S);
+  g.fillStyle = ink;
+  g.textBaseline = "alphabetic";
+  g.font = `800 132px ${SANS}`;
+  g.fillText(`${d.decade}s`, 34, 140);
+  g.font = `600 30px ${SANS}`;
+  g.fillText(`${d.songs} SONGS`, 38, 188);
+  g.textAlign = "right";
+  g.fillText(`MEAN ${fmt(d.mean)}`, S - 38, 188);
+  g.textAlign = "left";
+  g.fillRect(36, 208, S - 72, 4);
+  const cols = Math.ceil(Math.sqrt(scores.length * 1.55)), step = (S - 72) / cols;
+  [...scores].sort((a, b) => b - a).forEach((v, i) => {
+    g.fillStyle = v >= 0.05 ? (ground === "#a68a00" ? "#111111" : "#c4a316") : v <= -0.05 ? "#5d86ae" : ground === "#efe6d2" ? "#bbb29c" : "#7d776a";
+    g.beginPath();
+    g.arc(36 + (i % cols) * step + step / 2, 232 + Math.floor(i / cols) * step + step / 2, step * 0.36, 0, 7);
+    g.fill();
   });
-  return createStage(el, (THREE, scene) => {
-    const boxes = [];
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(BINS + 3, 0.2, grid.length * 1.3 + 1), new THREE.MeshStandardMaterial({ color: 0x2a2420 }));
-    floor.position.y = -0.11;
-    floor.receiveShadow = true;
-    scene.add(floor);
-    const sprite = (text, x, z) => {
-      const c = document.createElement("canvas");
-      c.width = 256;
-      c.height = 64;
-      const g = c.getContext("2d");
-      g.fillStyle = "#f1e9da";
-      g.font = "600 34px system-ui";
-      g.textAlign = "center";
-      g.fillText(text, 128, 44);
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
-      sp.position.set(x, 0.4, z);
-      sp.scale.set(2.4, 0.6, 1);
-      scene.add(sp);
-    };
-    grid.forEach((row, z) => {
-      const pz = (z - (grid.length - 1) / 2) * 1.3;
-      sprite(row.decade + "s", -BINS / 2 - 1.2, pz);
-      row.bins.forEach((bin, i) => {
-        const mid = -0.3 + (i + 0.5) * 0.05;
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1, 0.8), new THREE.MeshStandardMaterial({ color: tone(mid), roughness: 0.4, metalness: 0.15 }));
-        box.userData = { decade: row.decade, from: mid - 0.025, to: mid + 0.025, ...bin, h: Math.max(0.03, bin.share * 9), delay: z * 0.08 + i * 0.03 };
-        box.position.set(i - (BINS - 1) / 2, 0, pz);
-        box.castShadow = box.receiveShadow = true;
-        box.scale.y = 0.001;
-        boxes.push(box);
-        scene.add(box);
-      });
-    });
-    sprite("negative", -BINS / 2 + 1.5, grid.length * 0.65 + 1);
-    sprite("positive", BINS / 2 - 1.5, grid.length * 0.65 + 1);
-    let time = 0;
-    return {
-      pickables: () => boxes,
-      describe: (hit) => {
-        const d = hit.object.userData;
-        return `${d.decade}s, score ${d.from.toFixed(2)} to ${d.to.toFixed(2)}\n${d.c} songs (${Math.round(d.share * 100)}%)`;
-      },
-      tick: (dt, elapsed, still) => {
-        time += dt;
-        if (time > 2.6) return false;
-        for (const b of boxes) {
-          const k = still ? 1 : Math.max(0, Math.min(1, (time - b.userData.delay) / 0.9));
-          const s = b.userData.h * (1 - Math.pow(1 - k, 3));
-          b.scale.y = Math.max(0.001, s);
-          b.position.y = s / 2;
-        }
-        return true;
-      },
-    };
-  }, { dist: 22, pitch: 0.55, yaw: 0.35, fit: 1.6, shadows: true, label: "Share of songs per decade and score", ...opts });
+  g.globalAlpha = 0.07; // paper grain
+  for (let i = 0; i < 5000; i++) {
+    g.fillStyle = i % 2 ? "#ffffff" : "#000000";
+    g.fillRect((i * 97.31) % S, (i * 57.77 + i * i * 0.13) % S, 2, 2);
+  }
+  g.globalAlpha = 1;
 }
 
-// One column per lyric line: the emotional shape of a song.
+// One record sleeve per decade on walnut ledges. Choosing one pulls the record out.
+export function crateStage(el, data, { onPick, selected = null } = {}) {
+  let chosen = selected;
+  const narrow = (el.clientWidth || innerWidth) < 640;
+  const cols = narrow ? 2 : 4, rows = Math.ceil(data.decades.length / cols);
+  const W = cols * 3.55, H = rows * 4.05;
+  const list = document.createElement("div");
+  list.className = "sr-pick";
+  data.decades.forEach((d) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: `${d.decade}s` });
+    b.setAttribute("aria-label", `Open the ${d.decade}s, ${d.songs} songs`);
+    b.onclick = () => onPick?.(d.decade);
+    list.append(b);
+  });
+  el.style.height = narrow ? "640px" : "600px";
+  const ctl = createStage(el, (THREE, scene, camera, host) => {
+    const sleeves = [];
+    const wood = walnut(THREE, host, [3, 0.25], { color: 0xc07c4e, envMapIntensity: 0.25 });
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(80, 60), new THREE.MeshStandardMaterial({ color: 0x191917, roughness: 0.95, envMapIntensity: 0.2 }));
+    wall.position.z = -1.25;
+    wall.receiveShadow = true;
+    scene.add(wall);
+    for (let r = 0; r < rows; r++) {
+      const y = H / 2 - (r + 1) * 4.05 + 0.35;
+      const ledge = new THREE.Mesh(new host.RoundedBoxGeometry(W + 0.5, 0.28, 1.5, 3, 0.06), wood);
+      ledge.position.set(0, y, -0.45);
+      const lip = new THREE.Mesh(new host.RoundedBoxGeometry(W + 0.5, 0.36, 0.14, 2, 0.04), wood);
+      lip.position.set(0, y + 0.16, 0.33);
+      ledge.castShadow = ledge.receiveShadow = lip.castShadow = true;
+      scene.add(ledge, lip);
+    }
+    const disc = vinylMaterial(THREE, 1.45, []);
+    const edge = new THREE.MeshStandardMaterial({ color: 0xd8cfbc, roughness: 0.9 });
+    data.decades.forEach((d, i) => {
+      const r = Math.floor(i / cols), c = i % cols, inRow = Math.min(cols, data.decades.length - r * cols);
+      const group = new THREE.Group();
+      const scores = data.tracks.filter((t) => decadeOf(t[2]) === d.decade).map((t) => t[3]);
+      const art = new THREE.MeshStandardMaterial({ map: paint(THREE, 640, 640, (g, S) => sleeveArt(g, S, d, scores, i)), roughness: 0.78, envMapIntensity: 0.5 });
+      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(3.15, 3.15, 0.09), [edge, edge, edge, edge, art, edge]);
+      sleeve.castShadow = sleeve.receiveShadow = true;
+      sleeve.userData = { decade: d.decade, d };
+      const record = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.48, 0.035, 96), new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.3 }));
+      body.rotation.x = Math.PI / 2;
+      const front = new THREE.Mesh(new THREE.CircleGeometry(1.47, 96), disc);
+      front.position.z = 0.019;
+      const label = new THREE.Mesh(new THREE.CircleGeometry(0.48, 48), new THREE.MeshStandardMaterial({ color: 0xa68a00, roughness: 0.7 }));
+      label.position.z = 0.022;
+      const hole = new THREE.Mesh(new THREE.CircleGeometry(0.05, 16), edge);
+      hole.position.z = 0.024;
+      record.add(body, front, label, hole);
+      record.position.z = -0.08;
+      group.add(record, sleeve);
+      group.position.set((c - (inRow - 1) / 2) * 3.55, H / 2 - (r + 1) * 4.05 + 2.08, -0.25);
+      group.rotation.x = -0.07;
+      scene.add(group);
+      sleeves.push({ group, sleeve, record, y: group.position.y, k: 0 });
+    });
+    let hovered = null, fitted = "";
+    return {
+      pickables: () => sleeves.map((s) => s.sleeve),
+      describe: (hit) => {
+        const d = hit.object.userData.d;
+        return `${d.decade}s: ${d.songs} songs\nmean ${fmt(d.mean)}, 95% interval ${fmt(d.low)} to ${fmt(d.high)}`;
+      },
+      hover: (hit) => (hovered = hit ? hit.object.userData.decade : null),
+      click: (hit) => {
+        chosen = hit.object.userData.decade;
+        onPick?.(chosen);
+      },
+      tick: (dt, t, still, view) => {
+        let moving = false;
+        const size = `${el.clientWidth}x${el.clientHeight}`;
+        if (size !== fitted && el.clientWidth) {
+          fitted = size;
+          const tan = Math.tan((camera.fov * Math.PI) / 360), aspect = el.clientWidth / el.clientHeight;
+          view.dist = Math.max((H + 0.7) / 2 / tan, (W + 1.1) / 2 / tan / aspect);
+          moving = true;
+        }
+        for (const s of sleeves) {
+          const d = s.sleeve.userData.decade, goal = d === chosen ? 1 : d === hovered ? 0.45 : 0;
+          if (Math.abs(goal - s.k) < 0.002) continue;
+          s.k = still ? goal : s.k + (goal - s.k) * Math.min(1, dt * 7);
+          s.group.position.y = s.y + s.k * 0.2;
+          s.group.position.z = -0.25 + s.k * 0.55;
+          s.record.position.x = s.k * 1.25;
+          moving = true;
+        }
+        return moving;
+      },
+    };
+  }, { dist: 24, pitch: 0.05, yaw: 0, fit: 0.1, fov: 30, shadows: true, sun: 1.7, minPitch: -0.1, label: "One record sleeve for each decade", env: 0.65 });
+  el.append(list);
+  ctl.select = (d) => ((chosen = d), ctl.refresh());
+  return ctl;
+}
+
+// The emotional shape of a song: one anodised bar per lyric line against a printed scale.
 export function arcStage(el, values, opts = {}) {
   let set = () => {};
+  el.classList.add("arc");
   const ctl = createStage(el, (THREE, scene, camera, host) => {
     const group = new THREE.Group();
     scene.add(group);
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.08, 3), new THREE.MeshStandardMaterial({ color: 0x3a322c }));
-    floor.receiveShadow = true;
-    scene.add(floor);
+    const scale = paint(THREE, 2048, 800, (g, w, h) => {
+      g.fillStyle = "#1c1c1a";
+      g.fillRect(0, 0, w, h);
+      g.font = `600 34px ${SANS}`;
+      for (const v of [1, 0.5, 0, -0.5, -1]) {
+        const y = h / 2 - v * (h / 2 - 50);
+        g.fillStyle = v ? "#3c3a34" : "#8d8672";
+        g.fillRect(150, y, w - 190, v ? 2 : 4);
+        g.fillStyle = "#b9b09c";
+        g.fillText(v > 0 ? "+" + v : String(v), 50, y + 12);
+      }
+    });
+    const panel = new THREE.Mesh(new host.RoundedBoxGeometry(15.2, 7.2, 0.35, 3, 0.12), new THREE.MeshStandardMaterial({ color: 0x8d8b85, metalness: 1, roughness: 0.35 }));
+    panel.position.set(0, 0, -0.75);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(14.8, 6.8), new THREE.MeshStandardMaterial({ map: scale, roughness: 0.6, envMapIntensity: 0.35 }));
+    face.position.set(0, 0, -0.565);
+    face.receiveShadow = true;
+    const base = new THREE.Mesh(new host.RoundedBoxGeometry(16.2, 0.7, 2.6, 3, 0.18), walnut(THREE, host, [3, 0.4], { color: 0xc07c4e, envMapIntensity: 0.25 }));
+    base.position.set(0, -3.95, -0.3);
+    base.receiveShadow = true;
+    scene.add(panel, face, base);
     let bars = [], time = 0;
+    const UNIT = 2.987; // height of a score of 1 on the printed scale
     set = (vals) => {
       bars.forEach((b) => (b.geometry.dispose(), b.material.dispose()));
       group.clear();
-      const w = 12.8 / Math.max(vals.length, 8);
+      const w = 12.6 / Math.max(vals.length, 12);
       bars = vals.map((value, i) => {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 1, 1.4), new THREE.MeshStandardMaterial({ color: tone(value), roughness: 0.4 }));
-        b.position.x = -6.4 + w * (i + 0.5);
-        b.userData = { value, i, h: Math.max(0.05, Math.abs(value) * 3.2), sign: value < -0.049 ? -1 : 1, delay: (i / vals.length) * 1.2 };
+        const h = Math.max(0.07, Math.abs(value) * UNIT);
+        const b = new THREE.Mesh(new host.RoundedBoxGeometry(w * 0.72, h, 0.42, 2, Math.min(w * 0.3, h / 2, 0.08)),
+          new THREE.MeshPhysicalMaterial({ color: tone(value), metalness: 0.55, roughness: 0.3, clearcoat: 0.6 }));
+        b.position.set(-5.95 + w * (i + 0.5), 0, -0.32);
+        b.userData = { value, i, h, sign: value <= -0.05 ? -1 : 1, delay: (i / vals.length) * 1.2 };
         b.scale.y = 0.001;
         b.castShadow = true;
         group.add(b);
@@ -220,14 +439,14 @@ export function arcStage(el, values, opts = {}) {
         if (time > 2.4) return false;
         for (const b of bars) {
           const k = still ? 1 : Math.max(0, Math.min(1, (time - b.userData.delay) / 0.8));
-          const h = b.userData.h * (1 - Math.pow(1 - k, 3));
-          b.scale.y = Math.max(0.001, h);
-          b.position.y = (b.userData.sign * h) / 2;
+          const e = Math.max(0.001, 1 - Math.pow(1 - k, 3));
+          b.scale.y = e;
+          b.position.y = (b.userData.sign * b.userData.h * e) / 2;
         }
         return true;
       },
     };
-  }, { dist: 17, pitch: 0.3, yaw: 0.35, fit: 1.9, minPitch: -0.2, label: "Sentiment of each line in order", ...opts });
+  }, { dist: 22, pitch: 0.12, yaw: 0.2, fit: 2.1, fov: 32, target: [0, -0.3, 0], shadows: true, sun: 1.6, minPitch: -0.1, label: "Sentiment of each line in order", ...opts });
   ctl.set = (vals) => set(vals);
   return ctl;
 }

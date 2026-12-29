@@ -1,30 +1,59 @@
-# Analyzing Sentimental Change Across Music Eras
+# Liner Notes: sentimental change across music eras
 
-Do song lyrics from different decades read differently? Songs were collected from Spotify playlists, lyrics from Genius, and scored with the VADER sentiment lexicon.
+Do song lyrics from different decades read differently? Songs were collected from Spotify playlists, lyrics from Genius, and every lyric line was scored with the VADER sentiment lexicon. The results are a static web app.
+
+Live: https://liner-notes-music.vercel.app (shows the previous version until `redesign` is deployed) · Documentation: [PDF](docs/LinerNotes-Documentation.pdf)
+
+![Home page](docs/home.jpg)
+
+## Features
+
+| Page | What it does |
+|---|---|
+| Home | A record deck with one pin per song (distance from the centre is the decade, height the strength), a guided tour, and one sleeve per decade |
+| Library, Artists | Search, filter, sort, save and export |
+| Song | Line-by-line arc, verse against chorus, running average, similar songs |
+| Decades | Sleeve per decade, and a head-to-head test (bootstrap intervals, permutation p), optionally within one playlist |
+| Playlists | Which decades each playlist supplies, and scores per playlist |
+| Compare songs | Two songs side by side, with both mood curves |
+| Setlists | Order songs to build up, wind down or peak; save on the device, share by link, export CSV |
+| Analyser | Score your own words: lines, sections, words that moved the score, repeated lines, rank against the collection, two-draft comparison, CSV and print |
+| Data check | Every song left out, and why |
+
+![Decades](docs/decades.jpg)
+![Head to head](docs/head-to-head.jpg)
+
+## Results (555 songs)
+
+* 50% lean positive, 18% negative, 32% neutral.
+* The 1980s have the highest mean (+0.12, 95% interval +0.08 to +0.17). Other decades sit between +0.04 and +0.06.
+* **Decade and playlist are tangled.** All 1960s and 1970s songs, and 28 of 29 from the 1980s, come from one playlist (Rock Classics). Within that playlist, 1980s against 1990s gives a permutation p of about 0.10: not a clear difference.
+* 195 songs get a different label than under the original method (stop words, including "not", removed; one score per whole song).
+* Logistic regression reproducing the VADER label: TF-IDF agrees 78.0% of the time against a 74.0% majority baseline. Bag of words and bigrams do no better than the baseline.
+
+## Corrections in this version
+
+The figures differ from the earlier ones (569 songs, 53% positive) because of two faults:
+
+1. Each lyrics file contained the page's own "You might also like" line, which was scored as a positive lyric.
+2. Some songs had been given another title's words or a translation, and instrumental tracks had been given text at all. 42 songs are now left out; see the Data check page.
 
 ## Run
 
 ```bash
 pip install -r requirements.txt
 python sentiment_analysis.py        # rebuilds web/data.json from the CSVs
-python -m http.server -d web 8000   # web app: library, song pages, era comparison, lyric analyser
+python -m http.server -d web 8000   # then open http://localhost:8000
+node --test tests/test.mjs          # scorer parity, figures, statistics
 ```
 
-## Method
+`tests/vader_cases.json` is written by `python tests/vader_cases.py`.
 
-1. Remove duplicate title and artist pairs.
-2. Drop matched "lyrics" longer than 8,000 characters (book chapters and scripts returned by the lyrics search): 28 songs.
-3. Score every lyric line with VADER; a song's score is the mean over its lines.
-4. Group by release decade with 95% bootstrap intervals.
+No build step and no server code. three.js 0.170.0 and two Google Fonts load from their CDNs. Saved songs, setlists and analyses stay in the browser.
 
-## Results (569 songs)
+## Deploy
 
-* 53% lean positive, 16% negative, 31% neutral.
-* The 1980s score highest (+0.13). Other decades with enough songs sit between +0.05 and +0.07.
-* 196 songs get a different label than under the original method (stop words, including "not", removed; one score per whole song).
-* Logistic regression reproducing the VADER label: TF-IDF agrees 81.1% of the time against a 77.2% majority baseline. Bag of words and bigrams do no better than the baseline.
-
-These are lexicon scores, not human judgements, and the sample is from playlists, mostly recent songs.
+`vercel.json` serves `web/` as a static site. No environment variables.
 
 ## Files
 
@@ -34,6 +63,10 @@ These are lexicon scores, not human judgements, and the sample is from playlists
 | `Data Processing-checkpoint.ipynb` | Merging and cleaning |
 | `Sentimental_labellingsh-checkpoint.ipynb` | Original labelling and models, kept for reference |
 | `sentiment_analysis.py` | Corrected analysis |
-| `web/` | Static web app (landing page and workspace), no build step |
+| `web/` | The web app; asset sources in `web/assets/SOURCES.md` |
+
+## Limits
+
+A playlist sample, not a chart history. VADER reads English words, so irony, metaphor, slang and other languages are often missed. There are no human labels, so no accuracy against real feeling is claimed. Release years come from Spotify, so a reissue may carry its reissue year. The title check cannot catch a wrong text whose title happens to match. The browser scorer matched the Python package on 2,998 of 3,000 sampled lines.
 
 Authors: Hamza Khan and Shahzeb Faisal.
