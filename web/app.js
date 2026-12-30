@@ -1,11 +1,11 @@
 import { h, icon, store, toast, stat, card, pageHead, empty, segmented, field, lineChart, barList, columns, dataTable, loadJson, download, toCsv, createApp, reveal } from "./kit.js";
 import { recordStage, crateStage, arcStage, fmt, TONE } from "./scenes.js";
 import { score, label } from "./vader.js";
-import { mean, interval, permutation, arrange, parseLyrics, bySection } from "./stats.js";
+import { mean, interval, permutation, arrange, parseLyrics, bySection, robustness, wordUse } from "./stats.js";
 
 await document.fonts?.load('800 40px "Archivo"').catch(() => {}); // sleeve and label art is drawn with it
 const data = await loadJson("data.json");
-const songs = data.tracks.map((t, id) => ({ id, title: t[0], artist: t[1], year: t[2], score: t[3], arc: t[4].map((v) => v / 100), playlist: t[5], sections: t[6] || [], decade: Math.floor(t[2] / 10) * 10 }));
+const songs = data.tracks.map((t, id) => ({ id, title: t[0], artist: t[1], year: t[2], score: t[3], arc: t[4].map((v) => v / 100), playlist: t[5], sections: t[6] || [], words: t[7] || [], once: t[8]?.[0] ?? t[3], noLike: t[8]?.[1] ?? t[3], decade: Math.floor(t[2] / 10) * 10 }));
 const tone = (v) => (v >= 0.05 ? "pos" : v <= -0.05 ? "neg" : "");
 const decades = data.decades.map((d) => d.decade);
 const playlists = [...new Set(songs.map((s) => s.playlist))].sort();
@@ -49,7 +49,7 @@ function overview(root) {
     pageHead("Overview", "How the lyrics in this collection lean, at a glance.", h("a", { class: "btn primary", href: "#/analyzer" }, "Analyse lyrics")),
     h("div", { class: "stats" }, stat("Songs", songs.length), stat("Artists", artists.length), stat("Lean positive", (100 * data.labels.positive) / songs.length, "pct"), stat("Average score", mean(songs.map((s) => s.score)), "signed")),
     h("div", { class: "g-side" },
-      card("The record", h("p", { class: "muted" }, "Click a pin to open its song. Turn the pins off and the arm moves onto the record."), el),
+      card("The record", h("p", { class: "muted" }, "Click a pin to open its song. Switch “Show the songs” off and the arm moves onto the record."), el),
       card("Saved on this device", savedSummary())),
     h("div", { class: "g2" }, card("Brightest lyrics", songList(by.slice(0, 7))), card("Darkest lyrics", songList(by.slice(-7).reverse()))),
     card("Average score by decade", lineChart({ labels: decades.map((d) => d + "s"), series: [{ name: "Mean score", color: "var(--accent)", values: data.decades.map((d) => d.mean) }], band: { low: data.decades.map((d) => d.low), high: data.decades.map((d) => d.high) }, format: fmt, zero: true }),
@@ -68,9 +68,11 @@ function savedSummary() {
 function library(root) {
   const decade = h("select", { "aria-label": "Decade" }, h("option", { value: "" }, "All decades"), decades.map((d) => h("option", { value: d }, d + "s")));
   const mood = h("select", { "aria-label": "Mood" }, h("option", { value: "" }, "Any mood"), ["positive", "neutral", "negative"].map((m) => h("option", { value: m }, m)));
-  const table = songTable(songs, { filters: [{ control: decade, test: (s) => !decade.value || s.decade === +decade.value }, { control: mood, test: (s) => !mood.value || label(s.score) === mood.value }] });
-  decade.onchange = mood.onchange = () => table.redraw();
-  root.append(pageHead("Library", `${songs.length} songs. Scores run from −1 (negative) to +1 (positive).`), card(null, table));
+  const playlist = h("select", { "aria-label": "Playlist" }, h("option", { value: "" }, "All playlists"), playlists.map((n) => h("option", { value: n }, n)));
+  const table = songTable(songs, { filters: [{ control: playlist, test: (s) => !playlist.value || s.playlist === playlist.value }, { control: decade, test: (s) => !decade.value || s.decade === +decade.value }, { control: mood, test: (s) => !mood.value || label(s.score) === mood.value }] });
+  playlist.onchange = decade.onchange = mood.onchange = () => table.redraw();
+  root.append(pageHead("Library", `${songs.length} songs. Scores run from −1 (negative) to +1 (positive).`,
+    h("button", { type: "button", onclick: () => (location.hash = "#/song/" + Math.floor(Math.random() * songs.length)) }, "Surprise me")), card(null, table));
 }
 
 function song(root, [id]) {
@@ -86,6 +88,7 @@ function song(root, [id]) {
     h("div", { class: "stats" }, stat("Score", s.score, "signed", label(s.score)), stat(`Brighter than, in the ${s.decade}s`, 100 * below, "pct"), stat("Positive lines", share("positive"), "pct"), stat("Negative lines", share("negative"), "pct")),
     card("Emotional arc", h("p", { class: "muted" }, "One bar per lyric line, in order. Up is positive, down is negative."), el),
     sectionCard(s.arc, s.sections),
+    wordsCard(s),
     h("div", { class: "g2" }, card("Running average", lineChart({ labels: s.arc.map((_, i) => i + 1), series: [{ name: "Average so far", color: "var(--accent)", values: s.arc.map((_, i) => mean(s.arc.slice(0, i + 1))) }], format: fmt, zero: true, height: 260 })), card("Songs with a similar score", songList(near)))
   );
   keep(arcStage(el, s.arc));
@@ -189,7 +192,8 @@ function eras(root, [preset]) {
       pick(decadeOptions, a, (v) => (a = +v), "First decade"),
       pick(decadeOptions, b, (v) => (b = +v), "Second decade"),
       pick([["", "Whole collection"], ...usable.map((n) => [n, "Only " + n])], within, (v) => (within = v), "Like for like")),
-      h("p", { class: "muted" }, "Decade and playlist are tangled in this data. Restricting both sides to one playlist removes that difference."), out));
+      h("p", { class: "muted" }, "Decade and playlist are tangled in this data. Restricting both sides to one playlist removes that difference."), out),
+    robustCard());
   info(picked);
   draw();
   keep(crateStage(el, data, { selected: picked, onPick: (d) => ((picked = d), crate.select(d), info(d)) }));
@@ -215,6 +219,46 @@ function playlistsView(root) {
         { label: "95% interval", get: (r) => `${fmt(r.ci[0])} to ${fmt(r.ci[1])}` }, { label: "Lean negative", get: (r) => r.neg, num: true, render: (r) => Math.round(r.neg) + "%" }],
       rows, sort: { i: 2, dir: -1 }, csvName: "playlists.csv", searchLabel: "Search playlists",
     })));
+}
+
+// Does the ranking of decades survive a different scoring choice?
+function robustCard() {
+  const rows = robustness(songs, decades);
+  const wins = rows.filter((r) => r.top === rows[0].top).length;
+  return card("Does the result survive another method?",
+    h("p", { class: "verdict" }, `The ${rows[0].top}s come out highest under ${wins} of ${rows.length} scoring choices.`),
+    h("div", { class: "scroll" }, h("table", { class: "matrix" }, h("thead", null, h("tr", null, h("th", null, "How a song is scored"), decades.map((d) => h("th", { class: "num" }, d + "s")))),
+      h("tbody", null, rows.map((r) => h("tr", null, h("td", null, r.name), r.values.map((v, i) => h("td", { class: "num" + (decades[i] === r.top ? " best" : "") }, fmt(v)))))))),
+    h("p", { class: "muted" }, "Each cell is the average over that decade's songs; the highest in each row is marked. This checks the method, not the playlist mix."));
+}
+
+function wordsCard(s) {
+  if (!s.words.length) return null;
+  return card("Words that moved this song", h("p", { class: "muted" }, "The sentiment words that weigh most, with how often each is sung. Negation such as “not good” is not shown here."),
+    h("div", { class: "row" }, s.words.map(([w, n, v]) => h("a", { class: "tag " + tone(v), href: "#/words/" + w }, `${w} ×${n} (${fmt(v)})`))));
+}
+
+function wordsView(root, [word]) {
+  const all = wordUse(songs);
+  const share = (w, list) => (100 * w.songs.filter((s) => list.includes(s)).length) / list.length;
+  const byDecade = decades.map((d) => songs.filter((s) => s.decade === d));
+  const chosen = all.find((w) => w.word === word);
+  if (word && !chosen) root.append(empty("Word not found", "That word is not among the listed sentiment words.", h("a", { class: "btn primary", href: "#/words" }, "All words")));
+  if (chosen) {
+    return void root.append(pageHead(`“${chosen.word}”`, `Scores ${fmt(chosen.value)} in the VADER lexicon. Among the heaviest words in ${chosen.songs.length} of ${songs.length} songs.`, h("a", { class: "btn", href: "#/words" }, "All words")),
+      card("Share of each decade's songs", barList(decades.map((d, i) => ({ name: d + "s", value: share(chosen, byDecade[i]), color: chosen.value < 0 ? "var(--neg)" : "var(--pos)" })), { max: 100, format: (v) => Math.round(v) + "%" })),
+      card("Songs", songTable(chosen.songs)));
+  }
+  if (word) return;
+  root.append(pageHead("Words", "Which sentiment words the scores are built from."),
+    card("Read this first", h("p", null, "VADER scores a word wherever it appears. “Like” counts as positive even when it means “similar to”, and it is the most frequent scoring word here. The decades page shows what happens without it.")),
+    card("Most used, by decade", h("p", { class: "muted" }, "Share of a decade's songs where the word is among the twelve heaviest. Swear words and slurs are counted in scores but not listed."),
+      dataTable({
+        cols: [{ label: "Word", get: (w) => w.word, render: (w) => h("a", { href: "#/words/" + w.word }, w.word) }, { label: "Value", get: (w) => w.value, num: true, render: (w) => signed(w.value) },
+          { label: "Songs", get: (w) => w.songs.length, num: true },
+          ...decades.map((d, i) => ({ label: d + "s", get: (w) => Math.round(share(w, byDecade[i])), num: true, render: (w) => Math.round(share(w, byDecade[i])) + "%" }))],
+        rows: all.filter((w) => w.songs.length > 2), sort: { i: 2, dir: -1 }, csvName: "words.csv", searchLabel: "Search words", onRow: (w) => (location.hash = "#/words/" + w.word),
+      })));
 }
 
 const songName = (s) => `${s.title}, ${s.artist} (${s.year})`;
@@ -465,6 +509,7 @@ function method(root) {
     ].map((t) => h("li", null, t)))));
 }
 
+document.querySelector(".boot")?.remove();
 createApp({
   name: "Liner Notes",
   prefix: "liner",
@@ -475,6 +520,7 @@ createApp({
     { path: "library", label: "Library", icon: "list" },
     { path: "artists", label: "Artists", icon: "user" },
     { path: "eras", label: "Decades", icon: "chart" },
+    { path: "words", label: "Words", icon: "search" },
     { path: "playlists", label: "Playlists", icon: "grid" },
     { path: "compare", label: "Compare songs", icon: "layers" },
     { group: "Your work" },
@@ -485,7 +531,7 @@ createApp({
     { path: "data", label: "Data check", icon: "info" },
     { path: "method", label: "Method", icon: "info" },
   ],
-  routes: { overview, library, song, artists: artistsView, artist, eras, playlists: playlistsView, compare, setlist, analyzer, saved: savedView, data: dataCheck, method },
+  routes: { overview, library, song, artists: artistsView, artist, eras, playlists: playlistsView, compare, setlist, words: wordsView, analyzer, saved: savedView, data: dataCheck, method },
   settings: null,
   search: () => [...songs.map((s) => ({ label: `${s.title}, ${s.artist}`, hint: "Song", run: () => (location.hash = "#/song/" + s.id) })), ...artists.map((a) => ({ label: a.name, hint: "Artist", run: () => (location.hash = "#/artist/" + encodeURIComponent(a.name)) }))],
   notes: [

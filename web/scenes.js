@@ -24,27 +24,41 @@ const walnut = (THREE, host, repeat, extra = {}) =>
     clearcoat: 0.12, clearcoatRoughness: 0.3, ...extra,
   });
 
+// The darkening where an object meets a surface: black, fading out past its footprint.
+function softShadow(THREE, w, h, fw, fh, strength = 0.85) {
+  const S = 512, k = S / Math.max(w, h);
+  return paint(THREE, Math.round(w * k), Math.round(h * k), (g, W, H) => {
+    g.filter = `blur(${Math.round(0.9 * k)}px)`;
+    g.fillStyle = `rgba(0,0,0,${strength})`;
+    g.fillRect((W - fw * k) / 2, (H - fh * k) / 2, fw * k, fh * k);
+  });
+}
+
 // A vinyl record: black PVC with groove normals and a tangential anisotropy direction, so the light
 // breaks into the two wedges seen on a real record.
+const groovePaint = new Map();
 function vinylMaterial(THREE, radius, gaps) {
-  const S = 1024;
-  const normal = paint(THREE, S, S, (g) => {
+  const S = 2048;
+  const key = radius + ":" + gaps.join();
+  if (!groovePaint.has(key)) groovePaint.set(key, paint(THREE, S, S, (g) => {
     g.fillStyle = "rgb(128,128,255)";
     g.fillRect(0, 0, S, S);
-    for (let r = 0.33; r < 0.98; r += 0.0046) {
+    for (let r = 0.33; r < 0.98; r += 0.0052) {
       const R = (r * S) / 2;
-      g.lineWidth = 1;
-      g.strokeStyle = "rgba(150,150,250,.55)";
+      g.lineWidth = 2;
+      g.strokeStyle = "rgba(146,146,250,.5)";
       g.beginPath(), g.arc(S / 2, S / 2, R, 0, 7), g.stroke();
-      g.strokeStyle = "rgba(106,106,250,.55)";
-      g.beginPath(), g.arc(S / 2, S / 2, R + 1.2, 0, 7), g.stroke();
+      g.strokeStyle = "rgba(110,110,250,.5)";
+      g.beginPath(), g.arc(S / 2, S / 2, R + 2.4, 0, 7), g.stroke();
     }
     for (const gap of gaps) {
-      g.lineWidth = 5;
+      g.lineWidth = 10;
       g.strokeStyle = "rgb(128,128,255)";
       g.beginPath(), g.arc(S / 2, S / 2, (gap / radius) * (S / 2), 0, 7), g.stroke();
     }
-  }, false);
+  }, false).image);
+  const normal = new THREE.CanvasTexture(groovePaint.get(key));
+  normal.anisotropy = 8;
   const direction = paint(THREE, 256, 256, (g, w, h) => {
     const img = g.createImageData(w, h);
     for (let y = 0; y < h; y++)
@@ -64,9 +78,9 @@ function vinylMaterial(THREE, radius, gaps) {
 }
 
 // A deck with one pin per song: distance from the centre is the decade, height the strength of the score.
-export function recordStage(el, data, { onPick, focus = null, controls = true, ...opts } = {}) {
+export function recordStage(el, data, { onPick, focus = null, controls = true, pins: showPins = true, ...opts } = {}) {
   const decades = data.decades.map((d) => d.decade);
-  let current = focus, apply = () => {}, pinsOn = true, playing = !reducedMotion(), setPins = () => {};
+  let current = focus, apply = () => {}, pinsOn = showPins, playing = !reducedMotion(), setPins = () => {};
   const ctl = createStage(el, (THREE, scene, camera, host) => {
     const R0 = 2.35, R1 = 6.25, RV = 6.55, band = (R1 - R0) / decades.length, TOP = 0;
     const M = (color, o = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.45, ...o });
@@ -89,9 +103,12 @@ export function recordStage(el, data, { onPick, focus = null, controls = true, .
       add(deck, cyl(0.75, 0.55, 40, 0.85), black, x, -2.2, z);
       add(deck, cyl(0.8, 0.12, 40), alu, x, -1.95, z);
     }
-    const table = add(scene, new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x020202, roughness: 1, envMapIntensity: 0.05 }), 0, -2.49, 0);
+    const table = add(scene, new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.55 }), 0, -2.49, 0);
     table.rotation.x = -Math.PI / 2;
     table.castShadow = false;
+    const contact = add(scene, new THREE.PlaneGeometry(24, 21), new THREE.MeshBasicMaterial({ map: softShadow(THREE, 24, 21, 17.4, 14.4), transparent: true, depthWrite: false }), 1.35, -2.47, 0);
+    contact.rotation.x = -Math.PI / 2;
+    contact.castShadow = contact.receiveShadow = false;
     // platter with strobe dots
     add(deck, cyl(RV + 0.28, 0.14, 160), alu, 0, -0.57, 0);
     add(deck, cyl(RV + 0.18, 0.36, 160), M(0x8f8d87, { metalness: 1, roughness: 0.38 }), 0, -0.34, 0);
@@ -162,7 +179,7 @@ export function recordStage(el, data, { onPick, focus = null, controls = true, .
     // song pins
     const n = data.tracks.length;
     const stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.014, 0.008, 1, 8), chrome, n);
-    const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.105, 18, 12), M(0xffffff, { roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.15, envMapIntensity: 0.45 }), n);
+    const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.088, 18, 12), M(0xffffff, { roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.15, envMapIntensity: 0.45 }), n);
     heads.castShadow = stems.castShadow = true;
     const pins = new THREE.Group();
     pins.add(stems, heads);
@@ -171,17 +188,29 @@ export function recordStage(el, data, { onPick, focus = null, controls = true, .
     const spots = data.tracks.map((t) => {
       const dec = decadeOf(t[2]), i = decades.indexOf(dec), k = (seen[dec] = (seen[dec] || 0) + 1);
       const radius = R0 + band * i + band * (0.12 + 0.76 * ((k * 0.754877) % 1)), a = ((k * 0.618034) % 1) * Math.PI * 2;
-      return { x: Math.cos(a) * radius, z: Math.sin(a) * radius, h: 0.14 + Math.abs(t[3]) * 2.7, dec, t, now: 0, goal: 0 };
+      return { x: Math.cos(a) * radius, z: Math.sin(a) * radius, h: 0.12 + Math.abs(t[3]) * 2.3, dec, t, now: 0, goal: 0 };
     });
     const color = new THREE.Color();
+    const mark = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xa68a00, transparent: true, opacity: 0.28, depthWrite: false }));
+    mark.rotation.x = -Math.PI / 2;
+    mark.position.y = TOP - 0.03;
+    mark.visible = false;
+    spin.add(mark);
     let hovered = -1, growing = true;
     apply = () => {
       spots.forEach((p, i) => {
         const on = current === null || p.dec === current;
-        p.goal = !pinsOn ? 0 : on ? p.h : 0.06;
-        heads.setColorAt(i, color.set(on ? tone(p.t[3]) : TONE.dim));
+        p.goal = !pinsOn || !on ? 0 : p.h;
+        heads.setColorAt(i, color.set(tone(p.t[3])));
       });
       heads.instanceColor.needsUpdate = true;
+      // a mustard band on the vinyl marks the chosen decade
+      const i = decades.indexOf(current);
+      mark.visible = i >= 0;
+      if (i >= 0) {
+        mark.geometry.dispose();
+        mark.geometry = new THREE.RingGeometry(R0 + band * i + 0.03, R0 + band * (i + 1) - 0.03, 128);
+      }
       growing = true;
       host.invalidate();
     };
@@ -196,6 +225,7 @@ export function recordStage(el, data, { onPick, focus = null, controls = true, .
       });
       stems.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
       heads.computeBoundingSphere();
+      pins.visible = pinsOn || moving;
       return moving;
     };
     apply();
@@ -247,7 +277,7 @@ export function recordStage(el, data, { onPick, focus = null, controls = true, .
     bar.className = "deck-controls";
     bar.append(
       button("Spin", playing, () => (playing = !playing)),
-      button("Song pins", pinsOn, () => ((pinsOn = !pinsOn), setPins(), pinsOn))
+      button("Show the songs", pinsOn, () => ((pinsOn = !pinsOn), setPins(), pinsOn))
     );
     el.append(bar);
   }
@@ -283,10 +313,19 @@ function sleeveArt(g, S, d, scores, index) {
     g.fillRect((i * 97.31) % S, (i * 57.77 + i * i * 0.13) % S, 2, 2);
   }
   g.globalAlpha = 1;
+  // ring wear: the record inside slowly prints its edge through the card
+  g.lineWidth = 7;
+  g.strokeStyle = "rgba(255,248,230,.10)";
+  g.beginPath(), g.arc(S / 2, S / 2 + 6, S * 0.455, 0.3 + index, 4.6 + index), g.stroke();
+  g.lineWidth = 3;
+  g.strokeStyle = "rgba(0,0,0,.12)";
+  g.beginPath(), g.arc(S / 2, S / 2 + 6, S * 0.447, 0, 7), g.stroke();
+  g.strokeStyle = "rgba(255,248,230,.22)";
+  g.strokeRect(2, 2, S - 4, S - 4);
 }
 
 // One record sleeve per decade on walnut ledges. Choosing one pulls the record out.
-export function crateStage(el, data, { onPick, selected = null } = {}) {
+export function crateStage(el, data, { onPick, selected = null, eager = false } = {}) {
   let chosen = selected;
   const narrow = (el.clientWidth || innerWidth) < 640;
   const cols = narrow ? 2 : 4, rows = Math.ceil(data.decades.length / cols);
@@ -322,7 +361,7 @@ export function crateStage(el, data, { onPick, selected = null } = {}) {
       const r = Math.floor(i / cols), c = i % cols, inRow = Math.min(cols, data.decades.length - r * cols);
       const group = new THREE.Group();
       const scores = data.tracks.filter((t) => decadeOf(t[2]) === d.decade).map((t) => t[3]);
-      const art = new THREE.MeshStandardMaterial({ map: paint(THREE, 640, 640, (g, S) => sleeveArt(g, S, d, scores, i)), roughness: 0.78, envMapIntensity: 0.5 });
+      const art = new THREE.MeshPhysicalMaterial({ map: paint(THREE, 640, 640, (g, S) => sleeveArt(g, S, d, scores, i)), roughness: 0.7, clearcoat: 0.18, clearcoatRoughness: 0.3, envMapIntensity: 0.35 });
       const sleeve = new THREE.Mesh(new THREE.BoxGeometry(3.15, 3.15, 0.09), [edge, edge, edge, edge, art, edge]);
       sleeve.castShadow = sleeve.receiveShadow = true;
       sleeve.userData = { decade: d.decade, d };
@@ -337,9 +376,11 @@ export function crateStage(el, data, { onPick, selected = null } = {}) {
       hole.position.z = 0.024;
       record.add(body, front, label, hole);
       record.position.z = -0.08;
-      group.add(record, sleeve);
+      const shade = new THREE.Mesh(new THREE.PlaneGeometry(4.3, 4.3), new THREE.MeshBasicMaterial({ map: softShadow(THREE, 4.3, 4.3, 3.15, 3.15, 0.75), transparent: true, depthWrite: false }));
+      shade.position.set(0.12, -0.16, -0.7);
+      group.add(record, sleeve, shade);
       group.position.set((c - (inRow - 1) / 2) * 3.55, H / 2 - (r + 1) * 4.05 + 2.08, -0.25);
-      group.rotation.x = -0.07;
+      group.rotation.set(-0.07, [0.035, -0.02, 0.015, -0.03][i % 4], 0);
       scene.add(group);
       sleeves.push({ group, sleeve, record, y: group.position.y, k: 0 });
     });
@@ -376,7 +417,7 @@ export function crateStage(el, data, { onPick, selected = null } = {}) {
         return moving;
       },
     };
-  }, { dist: 24, pitch: 0.05, yaw: 0, fit: 0.1, fov: 30, shadows: true, sun: 1.7, minPitch: -0.1, label: "One record sleeve for each decade", env: 0.65 });
+  }, { dist: 24, pitch: 0.05, yaw: 0, fit: 0.1, fov: 30, shadows: true, sun: 1.7, sunPos: [-4, 8, 14], minPitch: -0.1, label: "One record sleeve for each decade", env: 0.65, eager });
   el.append(list);
   ctl.select = (d) => ((chosen = d), ctl.refresh());
   return ctl;
@@ -431,12 +472,21 @@ export function arcStage(el, values, opts = {}) {
       host.invalidate();
     };
     set(values);
+    let fitted = "";
     return {
       pickables: () => bars,
       describe: (hit) => `Line ${hit.object.userData.i + 1}\nscore ${fmt(hit.object.userData.value)}`,
-      tick: (dt, elapsed, still) => {
+      tick: (dt, elapsed, still, view) => {
+        let reframed = false;
+        const size = `${el.clientWidth}x${el.clientHeight}`;
+        if (size !== fitted && el.clientWidth) {
+          fitted = size;
+          const tan = Math.tan((camera.fov * Math.PI) / 360), aspect = el.clientWidth / el.clientHeight;
+          view.dist = Math.max(10.4 / 2 / tan, 18.6 / 2 / tan / aspect);
+          reframed = true;
+        }
         time += dt;
-        if (time > 2.4) return false;
+        if (time > 2.4) return reframed;
         for (const b of bars) {
           const k = still ? 1 : Math.max(0, Math.min(1, (time - b.userData.delay) / 0.8));
           const e = Math.max(0.001, 1 - Math.pow(1 - k, 3));
@@ -446,7 +496,7 @@ export function arcStage(el, values, opts = {}) {
         return true;
       },
     };
-  }, { dist: 22, pitch: 0.12, yaw: 0.2, fit: 2.1, fov: 32, target: [0, -0.3, 0], shadows: true, sun: 1.6, minPitch: -0.1, label: "Sentiment of each line in order", ...opts });
+  }, { dist: 22, pitch: 0.12, yaw: 0.16, fit: 0.1, fov: 32, target: [0, -0.3, 0], shadows: true, sun: 1.6, minPitch: -0.1, label: "Sentiment of each line in order", ...opts });
   ctl.set = (vals) => set(vals);
   return ctl;
 }

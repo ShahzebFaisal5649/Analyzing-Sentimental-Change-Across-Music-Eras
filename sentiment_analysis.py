@@ -6,6 +6,7 @@
 import json
 import re
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -71,6 +72,30 @@ def match_problem(title, raw):
     return "The words belong to a different title", header
 
 
+# Counted in the scores like any other word, but not printed on a public page.
+NOT_LISTED = re.compile(r"fuck|shit|bitch|nigg|\bass\b|asshole|damn|dick|pussy|whore|slut|hoe|cunt|bastard|piss|fag|sex|cum|rape|porn")
+
+
+def sentiment_words(lines):
+    """The twelve sentiment words that weigh most in a song, as [word, times used, lexicon value]."""
+    counts = Counter()
+    for line in lines:
+        for token in line.lower().replace("\u2019", "'").split():
+            word = token.strip("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~\u201c\u201d\u2018\u2026\u2014")
+            if word.isalpha() and word in vader.lexicon and not NOT_LISTED.search(word):
+                counts[word] += 1
+    top = sorted(counts.items(), key=lambda x: -x[1] * abs(vader.lexicon[x[0]]))[:12]
+    return [[w, n, vader.lexicon[w]] for w, n in top]
+
+
+def other_methods(lines):
+    """The same song scored two other ways: repeated lines counted once, and without the word "like"."""
+    mean = lambda ls: float(np.mean([vader.polarity_scores(l)["compound"] for l in ls])) if ls else 0.0
+    once = list(dict.fromkeys(l.lower() for l in lines))
+    kept = {l.lower(): l for l in reversed(lines)}
+    return [round(mean([kept[k] for k in once]), 3), round(mean([re.sub(r"\blike\b", "", l, flags=re.I) for l in lines]), 3)]
+
+
 def label(score):
     return "positive" if score >= 0.05 else "negative" if score <= -0.05 else "neutral"
 
@@ -94,12 +119,16 @@ def main():
     songs = songs[~silent].reset_index(drop=True)
 
     # Line-by-line mean: VADER's compound score saturates near +/-1 on whole songs.
-    arcs, parts = [], []
+    arcs, parts, words, others = [], [], [], []
     for row in songs.itertuples():
         lines, sections = lyric_lines(row.Lyrics) if isinstance(row.Lyrics, str) else ([row.processed_lyrics], [])
         arcs.append([vader.polarity_scores(l)["compound"] for l in lines or [""]])
         parts.append(sections)
+        words.append(sentiment_words(lines))
+        others.append(other_methods(lines or [""]))
     songs["sections"] = parts
+    songs["words"] = words
+    songs["others"] = others
     songs["score"] = [float(np.mean(a)) for a in arcs]
     songs["arc"] = [[int(round(v * 100)) for v in a] for a in arcs]
     songs["playlist"] = songs["Playlist_name"]
@@ -139,7 +168,7 @@ def main():
         "changed_by_stopword_removal": int((songs.label != songs.original_label).sum()),
         "baseline": float((y == y.mode()[0]).mean()), "model_rows": len(data),
         "decades": decades, "models": models,
-        "tracks": [[r.Song_title, r.artist_name, int(r.Release_year), round(r.score, 3), r.arc, r.playlist, r.sections] for r in songs.itertuples()],
+        "tracks": [[r.Song_title, r.artist_name, int(r.Release_year), round(r.score, 3), r.arc, r.playlist, r.sections, r.words, r.others] for r in songs.itertuples()],
     }
     (ROOT / "web").mkdir(exist_ok=True)
     (ROOT / "web" / "data.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

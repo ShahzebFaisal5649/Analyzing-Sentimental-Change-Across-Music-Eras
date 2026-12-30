@@ -12,35 +12,53 @@ function webglOk() {
   }
 }
 
+// Stages marked "eager" are built one after another while the visitor is still at the top of the page,
+// so no shader compiling or texture upload lands in the middle of a scroll.
+let queue = Promise.resolve();
+
 export function createStage(el, build, opts = {}) {
   const ctl = { flyTo() {}, refresh() {}, dispose() {}, api: null };
   el.classList.add("stage");
-  const note = Object.assign(document.createElement("p"), { className: "stage-note", textContent: "Preparing 3D view" });
+  const note = Object.assign(document.createElement("p"), { className: "stage-note", textContent: "Setting up the 3D view" });
+  note.setAttribute("role", "status");
   el.append(note);
+  el.classList.add("loading");
   if (!webglOk()) {
+    el.classList.remove("loading");
     el.classList.add("no-webgl");
     note.textContent = opts.fallback || "This device cannot show 3D. All figures are listed on the page.";
     return ctl;
   }
-  let started = false, visible = false, disposed = false, pendingFly = null;
+  let started = false, seen = false, disposed = false, pendingFly = null;
+  let built;
+  const done = new Promise((r) => (built = r));
+  const begin = () => {
+    if (started || disposed) return built();
+    started = true;
+    start().catch((e) => {
+      console.warn(e);
+      note.textContent = "The 3D view could not be loaded.";
+      el.classList.remove("loading");
+      el.classList.add("no-webgl");
+      built();
+    });
+    return done;
+  };
+  if (opts.eager) queue = queue.then(() => Promise.race([begin(), new Promise((r) => setTimeout(r, 6000))]));
   const io = new IntersectionObserver(
     ([entry]) => {
-      visible = entry.isIntersecting;
-      if (visible && !started) {
-        started = true;
-        start().catch((e) => {
-          console.warn(e);
-          note.textContent = "The 3D view could not be loaded.";
-          el.classList.add("no-webgl");
-        });
-      }
+      if (entry.isIntersecting && !started) begin();
     },
-    { rootMargin: "100px" }
+    { rootMargin: "900px" } // build before it scrolls into view, so shader compiling never stalls a visible scroll
   );
   io.observe(el);
+  // "visible" follows the real viewport: nothing renders off screen.
+  const near = new IntersectionObserver(([e]) => (seen = e.isIntersecting));
+  near.observe(el);
   ctl.dispose = () => {
     disposed = true;
     io.disconnect();
+    near.disconnect();
   };
   ctl.flyTo = (v) => (pendingFly = v);
 
@@ -59,7 +77,7 @@ export function createStage(el, build, opts = {}) {
     if (!opts.background) {
       canvas.tabIndex = 0;
       canvas.setAttribute("role", "img");
-      canvas.setAttribute("aria-label", (opts.label || "3D view") + ". Arrow keys rotate, plus and minus zoom.");
+      canvas.setAttribute("aria-label", (opts.label || "3D view") + ". Arrow keys rotate" + (opts.zoom === false ? "." : ", plus and minus zoom."));
     } else canvas.setAttribute("aria-hidden", "true");
     el.prepend(canvas);
     const tip = Object.assign(document.createElement("div"), { className: "stage-tip", hidden: true });
@@ -70,7 +88,7 @@ export function createStage(el, build, opts = {}) {
     [view.tx, view.ty, view.tz] = opts.target || [0, 0, 0];
     scene.add(new THREE.HemisphereLight(0xfff8ec, 0x1a1712, 0.35));
     const sun = new THREE.DirectionalLight(0xfff1dc, opts.sun ?? 2.2);
-    sun.position.set(-7, 14, 8);
+    sun.position.set(...(opts.sunPos || [-7, 14, 8]));
     if (opts.shadows) {
       sun.castShadow = true;
       sun.shadow.mapSize.set(2048, 2048);
@@ -82,7 +100,8 @@ export function createStage(el, build, opts = {}) {
     scene.add(sun);
     let envMap = null;
     const textures = [];
-    new RGBELoader().load("assets/studio.hdr", (hdr) => {
+    const manager = new THREE.LoadingManager();
+    new RGBELoader(manager).load("assets/studio.hdr", (hdr) => {
       const pmrem = new THREE.PMREMGenerator(renderer);
       envMap = pmrem.fromEquirectangular(hdr).texture;
       hdr.dispose();
@@ -90,12 +109,25 @@ export function createStage(el, build, opts = {}) {
       if (disposed) return envMap.dispose();
       scene.environment = envMap;
       scene.environmentIntensity = opts.env ?? 0.75;
-      show();
-    }, undefined, () => show());
-    // Show the canvas once the lighting has arrived, or after a few seconds without it.
-    const show = () => (el.classList.add("ready"), (dirty = true));
-    setTimeout(() => !disposed && show(), 5000);
-    const loader = new THREE.TextureLoader();
+    });
+    // Show the canvas only when lighting and textures are all in, so nothing pops in afterwards.
+    let shown = false;
+    const show = async () => {
+      if (shown || disposed) return;
+      shown = true;
+      await Promise.race([renderer.compileAsync(scene, camera).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]); // never wait for ever
+      intro = reducedMotion() ? 1 : 0;
+      resize();
+      place();
+      renderer.render(scene, camera); // upload textures and shadow maps now, not on first sight
+      built();
+      el.classList.remove("loading");
+      el.classList.add("ready");
+      dirty = true;
+    };
+    manager.onLoad = show;
+    setTimeout(show, 8000);
+    const loader = new THREE.TextureLoader(manager);
     const texture = (url, { srgb, repeat } = {}) => {
       const t = loader.load(url, () => (dirty = true));
       if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -105,7 +137,7 @@ export function createStage(el, build, opts = {}) {
       return t;
     };
 
-    let dirty = true;
+    let dirty = true, intro = reducedMotion() ? 1 : 0;
     const api = build(THREE, scene, camera, { invalidate: () => (dirty = true), el, texture, RoundedBoxGeometry }) || {};
     ctl.api = api;
     ctl.refresh = () => (dirty = true);
@@ -199,8 +231,8 @@ export function createStage(el, build, opts = {}) {
       canvas.addEventListener("keydown", (e) => {
         const k = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
         if (k) rotate(...k);
-        else if (e.key === "+" || e.key === "=") zoom(0.88);
-        else if (e.key === "-") zoom(1.14);
+        else if ((e.key === "+" || e.key === "=") && opts.zoom !== false) zoom(0.88);
+        else if (e.key === "-" && opts.zoom !== false) zoom(1.14);
         else return;
         e.preventDefault();
       });
@@ -212,15 +244,15 @@ export function createStage(el, build, opts = {}) {
         b.onclick = () => zoom(f);
         zooms.append(b);
       }
-      el.append(zooms);
+      if (opts.zoom !== false) el.append(zooms);
     }
 
-    let last = performance.now(), intro = reducedMotion() ? 1 : 0, elapsed = 0;
+    let last = performance.now(), elapsed = 0;
     const place = () => {
       // Keep a box of opts.fit (width over height) in view on tall screens.
       const narrow = Math.max(1, (opts.fit || 1.3) / camera.aspect);
       const ease = 1 - Math.pow(1 - intro, 3);
-      const d = view.dist * narrow * (1 + (1 - ease) * 0.45), yaw = view.yaw - (1 - ease) * 0.7;
+      const d = view.dist * narrow * (1 + (1 - ease) * 0.12), yaw = view.yaw - (1 - ease) * 0.22;
       camera.position.set(
         view.tx + d * Math.cos(view.pitch) * Math.sin(yaw),
         view.ty + d * Math.sin(view.pitch),
@@ -236,6 +268,7 @@ export function createStage(el, build, opts = {}) {
         renderer.setAnimationLoop(null);
         ro.disconnect();
         io.disconnect();
+        near.disconnect();
         textures.forEach((t) => t.dispose());
         envMap?.dispose();
         api.dispose?.();
@@ -249,11 +282,11 @@ export function createStage(el, build, opts = {}) {
       }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (!visible || document.hidden) return;
+      if (!seen || document.hidden) return;
       elapsed += dt;
       const still = reducedMotion();
-      if (intro < 1) {
-        intro = Math.min(1, intro + dt / 1.6);
+      if (intro < 1 && shown) {
+        intro = Math.min(1, intro + dt / 1.4);
         dirty = true;
       }
       if (tween) {

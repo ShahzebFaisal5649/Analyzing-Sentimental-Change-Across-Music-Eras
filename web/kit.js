@@ -375,7 +375,10 @@ export function createApp({ name, mark, home = "index.html", nav, routes, search
       scrollTo({ top: 0, behavior: "instant" });
       document.title = `${root.querySelector("h1")?.textContent || "Workspace"} · ${name}`;
     };
-    if (document.startViewTransition && !first && !reducedMotion()) document.startViewTransition(draw);
+    if (document.startViewTransition && !first && !reducedMotion()) {
+      const t = document.startViewTransition(draw);
+      for (const step of [t.ready, t.finished]) step.catch(() => {}); // a quick second click skips the fade, which is fine
+    }
     else await draw();
     if (!first) main.focus({ preventScroll: true });
     first = false;

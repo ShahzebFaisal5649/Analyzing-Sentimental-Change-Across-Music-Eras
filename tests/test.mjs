@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 const load = async (name) => JSON.parse(await readFile(new URL(name, import.meta.url), "utf8"));
 const source = async (name) => import("data:text/javascript," + encodeURIComponent(await readFile(new URL(name, import.meta.url), "utf8")));
 const { score } = await source("../web/vader.js");
-const { interval, permutation, arrange, parseLyrics, bySection, mean } = await source("../web/stats.js");
+const { interval, permutation, arrange, parseLyrics, bySection, mean, median, robustness, wordUse } = await source("../web/stats.js");
 const data = await load("../web/data.json");
 
 test("browser scorer matches the reference VADER package", async () => {
@@ -55,4 +55,24 @@ test("section markers", () => {
   assert.deepEqual(lines, ["alpha", "beta", "gamma"]);
   assert.deepEqual(sections, [[0, "verse"], [2, "chorus"]]);
   assert.deepEqual(bySection([0.1, 0.3, -0.5], sections).map((p) => [p.name, p.lines]), [["verse", 2], ["chorus", 1]]);
+});
+
+const songs = data.tracks.map((t) => ({ score: t[3], arc: t[4].map((v) => v / 100), decade: Math.floor(t[2] / 10) * 10, words: t[7], once: t[8][0], noLike: t[8][1] }));
+const decades = data.decades.map((d) => d.decade);
+
+test("alternative scoring methods", () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 2, 3]), 2.5);
+  const rows = robustness(songs, decades);
+  assert.equal(rows.length, 6);
+  rows[0].values.forEach((v, i) => assert.ok(Math.abs(v - data.decades[i].mean) < 0.001, "first row is the published figure"));
+  assert.ok(rows.every((r) => r.values.every(Number.isFinite) && decades.includes(r.top)));
+});
+
+test("word lists hold lexicon words only, and no swear words", async () => {
+  const lexicon = await load("../web/lexicon.json");
+  const words = wordUse(songs);
+  assert.ok(words.length > 100);
+  assert.ok(words.every((w) => lexicon[w.word] === w.value && !/fuck|shit|bitch|nigg/.test(w.word)));
+  assert.ok(words[0].songs.length >= words[1].songs.length);
 });

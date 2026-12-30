@@ -40,3 +40,20 @@ datalist{display:none}
 .stage.no-webgl{height:170px!important}.hero .stage.no-webgl{height:100%!important}
 .stage.no-webgl .deck-controls{display:none}
 .stage.no-webgl .sr-pick{opacity:1;pointer-events:auto;top:14px;bottom:auto}
+/* Loading: a record turning where the 3D view will appear. The stage keeps its size, so nothing shifts. */
+.stage.loading::before,.boot i{content:"";position:absolute;left:50%;top:50%;width:92px;height:92px;margin:-46px;border-radius:50%;background:#0a0a0a;border:1px solid #4c483f;box-shadow:inset 0 0 0 9px #0a0a0a,inset 0 0 0 10px #35322c,inset 0 0 0 19px #0a0a0a,inset 0 0 0 20px #35322c;animation:turn 1.8s linear infinite}
+.stage.loading::after,.boot i::after{content:"";position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;background:#a68a00;border-bottom:15px solid #efe6d2;box-sizing:border-box;animation:turn 1.8s linear infinite}
+.boot i::after{content:""}
+@keyframes turn{to{transform:rotate(1turn)}}
+.stage.loading .stage-note{left:0;right:0;bottom:auto;top:calc(50% + 62px);max-width:none;text-align:center;color:#a9a291}
+.stage:not(.ready):not(.no-webgl) .deck-controls,.stage:not(.ready):not(.no-webgl) .stage-zoom{opacity:0;pointer-events:none}
+.deck-controls,.stage-zoom{transition:opacity .4s}
+@media (min-width:861px){.hero .stage.loading::before,.hero .stage.loading::after{left:70%}.hero .stage.loading .stage-note{left:40%}}
+.boot{position:fixed;inset:0;display:grid;place-content:center;color:#a9a291;padding-top:140px}
+#figures{min-height:110px}
+.step p{min-height:4.8em}
+.side nav a,.tag,.part,button,.btn{transition:background-color .2s,color .2s,border-color .2s,transform .2s cubic-bezier(.2,.7,.2,1)}
+/* Phones: the deck comes first and stays put while the four steps scroll under it. */
+@media (max-width:860px){.story{display:flex;flex-direction:column}.story .sticky{order:-1;background:var(--bg);padding-bottom:8px}.step{min-height:46svh}}
+.matrix td.best{background:#a68a00;color:#111;font-weight:600}
+a.tag{text-decoration:none}

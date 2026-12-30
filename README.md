@@ -10,10 +10,11 @@ Live: https://liner-notes-music.vercel.app (shows the previous version until `re
 
 | Page | What it does |
 |---|---|
-| Home | A record deck with one pin per song (distance from the centre is the decade, height the strength), a guided tour, and one sleeve per decade |
-| Library, Artists | Search, filter, sort, save and export |
-| Song | Line-by-line arc, verse against chorus, running average, similar songs |
-| Decades | Sleeve per decade, and a head-to-head test (bootstrap intervals, permutation p), optionally within one playlist |
+| Home | A playing record deck that raises one pin per song on request (distance from the centre is the decade, height the strength), a guided tour, and one sleeve per decade |
+| Library, Artists | Search, filter by playlist, decade and mood, sort, save, export, open a random song |
+| Song | Line-by-line arc, verse against chorus, the words that moved it, running average, similar songs |
+| Decades | Sleeve per decade, and a head-to-head test (bootstrap intervals, permutation p), optionally within one playlist; the ranking re-run under six ways of scoring |
+| Words | Which sentiment words build the scores, decade by decade |
 | Playlists | Which decades each playlist supplies, and scores per playlist |
 | Compare songs | Two songs side by side, with both mood curves |
 | Setlists | Order songs to build up, wind down or peak; save on the device, share by link, export CSV |
@@ -27,6 +28,7 @@ Live: https://liner-notes-music.vercel.app (shows the previous version until `re
 
 * 50% lean positive, 18% negative, 32% neutral.
 * The 1980s have the highest mean (+0.12, 95% interval +0.08 to +0.17). Other decades sit between +0.04 and +0.06.
+* The 1980s stay highest under all six scoring choices (median line, repeated lines counted once, without the word "like", and others). "Like" is the most frequent scoring word, even where it means "similar to".
 * **Decade and playlist are tangled.** All 1960s and 1970s songs, and 28 of 29 from the 1980s, come from one playlist (Rock Classics). Within that playlist, 1980s against 1990s gives a permutation p of about 0.10: not a clear difference.
 * 195 songs get a different label than under the original method (stop words, including "not", removed; one score per whole song).
 * Logistic regression reproducing the VADER label: TF-IDF agrees 78.0% of the time against a 74.0% majority baseline. Bag of words and bigrams do no better than the baseline.
@@ -49,7 +51,7 @@ node --test tests/test.mjs          # scorer parity, figures, statistics
 
 `tests/vader_cases.json` is written by `python tests/vader_cases.py`.
 
-No build step and no server code. three.js 0.170.0 and two Google Fonts load from their CDNs. Saved songs, setlists and analyses stay in the browser.
+No build step, no server code and no CDN: three.js 0.170.0 and the fonts are served from `web/`. Saved songs, setlists and analyses stay in the browser.
 
 ## Deploy
 

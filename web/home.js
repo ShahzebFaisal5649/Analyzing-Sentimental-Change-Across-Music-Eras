@@ -6,9 +6,9 @@ await document.fonts?.load('800 40px "Archivo"').catch(() => {}); // sleeve and 
 const data = await loadJson("data.json");
 const open = (i) => (location.href = "app.html#/song/" + i);
 const wide = innerWidth > 860;
-recordStage(document.getElementById("hero"), data, { onPick: open, shift: wide ? 0.21 : 0, dist: wide ? 45 : 31 });
-const tour = recordStage(document.getElementById("tour"), data, { onPick: open, dist: 33, controls: false });
-crateStage(document.getElementById("crate"), data, { onPick: (d) => (location.href = "app.html#/eras/" + d) });
+recordStage(document.getElementById("hero"), data, { onPick: open, shift: wide ? 0.21 : 0, dist: wide ? 44 : 31, pins: false, zoom: false, eager: true });
+const tour = recordStage(document.getElementById("tour"), data, { onPick: open, dist: 33, controls: false, zoom: false, eager: true });
+crateStage(document.getElementById("crate"), data, { onPick: (d) => (location.href = "app.html#/eras/" + d), eager: true });
 
 const of = (y) => data.decades.find((d) => d.decade === y);
 const inDecade = (y) => data.tracks.filter((t) => Math.floor(t[2] / 10) * 10 === y);
@@ -19,9 +19,9 @@ document.getElementById("s70").textContent = `All ${rock(1970)} of the ${s70.son
 document.getElementById("s20").textContent = `${s20.songs} of the ${data.songs} songs, spread over many playlists. This is a picture of playlists people build today, not of every chart.`;
 const views = [
   [null, { yaw: 0.28, pitch: 0.72, dist: 33 }],
-  [1980, { yaw: -0.4, pitch: 0.55, dist: 25 }],
-  [1970, { yaw: 0.9, pitch: 0.95, dist: 24 }],
-  [2020, { yaw: 1.6, pitch: 0.6, dist: 31 }],
+  [1980, { yaw: -0.4, pitch: 0.55, dist: 30 }],
+  [1970, { yaw: 0.6, pitch: 0.95, dist: 31 }],
+  [2020, { yaw: 1.0, pitch: 0.7, dist: 34 }],
 ];
 document.getElementById("figures").append(
   stat("Songs scored", data.songs),

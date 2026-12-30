@@ -71,3 +71,38 @@ export function bySection(scores, sections) {
   });
   return [...parts].map(([name, list]) => ({ name, lines: list.length, score: mean(list) }));
 }
+
+export const median = (a) => {
+  const s = [...a].sort((x, y) => x - y), m = s.length >> 1;
+  return !s.length ? 0 : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+// Other defensible ways to turn a song's line scores into one number. `once` and `noLike` come from the analysis.
+export const METHODS = [
+  ["Mean of lines (used on this site)", (s) => s.score],
+  ["Median line", (s) => median(s.arc)],
+  ["Only lines that carry feeling", (s) => mean(s.arc.filter((v) => Math.abs(v) >= 0.05))],
+  ["Positive lines minus negative lines", (s) => (s.arc.filter((v) => v >= 0.05).length - s.arc.filter((v) => v <= -0.05).length) / (s.arc.length || 1)],
+  ["Repeated lines counted once", (s) => s.once],
+  ["Ignoring the word \u201clike\u201d", (s) => s.noLike],
+];
+
+// One row per method: each decade's mean, and which decade comes out on top.
+export function robustness(songs, decades) {
+  return METHODS.map(([name, value]) => {
+    const values = decades.map((d) => mean(songs.filter((s) => s.decade === d).map(value)));
+    return { name, values, top: decades[values.indexOf(Math.max(...values))] };
+  });
+}
+
+// For each sentiment word, how many of these songs use it.
+export function wordUse(songs) {
+  const found = new Map();
+  for (const s of songs)
+    for (const [word, , value] of s.words) {
+      const w = found.get(word) || { word, value, songs: [] };
+      w.songs.push(s);
+      found.set(word, w);
+    }
+  return [...found.values()].sort((a, b) => b.songs.length - a.songs.length);
+}
