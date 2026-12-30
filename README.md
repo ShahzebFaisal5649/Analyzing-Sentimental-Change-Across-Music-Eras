@@ -2,7 +2,7 @@
 
 Do song lyrics from different decades read differently? Songs were collected from Spotify playlists, lyrics from Genius, and every lyric line was scored with the VADER sentiment lexicon. The results are a static web app.
 
-Live: https://liner-notes-music.vercel.app (shows the previous version until `redesign` is deployed) · Documentation: [PDF](docs/LinerNotes-Documentation.pdf)
+Live: https://liner-notes-music.vercel.app · Documentation: [PDF](docs/LinerNotes-Documentation.pdf)
 
 ![Home page](docs/home.jpg)
 
@@ -66,6 +66,12 @@ No build step, no server code and no CDN: three.js 0.170.0 and the fonts are ser
 | `Sentimental_labellingsh-checkpoint.ipynb` | Original labelling and models, kept for reference |
 | `sentiment_analysis.py` | Corrected analysis |
 | `web/` | The web app; asset sources in `web/assets/SOURCES.md` |
+
+## Lyrics and copyright
+
+Song lyrics belong to their writers and publishers. `Spotify_song_with_lyrics.csv`, `processed_data.csv` and possibly
+the notebooks' saved output hold lyric text gathered from Genius for this analysis. No licence to copy or reuse that
+text is given or claimed here. The web app publishes scores and word counts only, not the lyrics.
 
 ## Limits
 
